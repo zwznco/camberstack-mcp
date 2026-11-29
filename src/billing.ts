@@ -1,5 +1,5 @@
 /**
- * Paid plans (Plus, Pro, Agency) billing: a Stripe Checkout subscription, no webhook. Which plan someone is on follows their
+ * Paid plans (Plus, Pro, Agency, Agency 75) billing: a Stripe Checkout subscription, no webhook. Which plan someone is on follows their
  * subscription's price, so switching between Pro and Agency in Stripe's billing portal moves the plan too (the sweep).
  *
  * The user is in a chat, not on our site, so every billing link we hand out is a signed, expiring,
@@ -14,7 +14,7 @@ import type { DB, UserRow } from "./db.js";
 import { now } from "./db.js";
 import { safeEqual, sign } from "./crypto.js";
 import { esc } from "./pages.js";
-import { AGENCY_ACCOUNTS, PRO_ACCOUNTS, isPaid, payingSql, planLabel, type Plan } from "./plans.js";
+import { isPaid, payingSql, planAccounts, planLabel, type Plan } from "./plans.js";
 
 const LINK_TTL = 7 * 86400;
 /** Subscription statuses that keep a paid plan (past_due: Stripe is still retrying the card). */
@@ -29,7 +29,7 @@ export interface BillingDeps {
   baseUrl: string;
   /** Signs billing links; derived from ENCRYPTION_KEY so no new secret is needed. */
   signingKey: Buffer;
-  stripe?: { secretKey: string; proPriceId: string; agencyPriceId?: string; plusPriceId?: string };
+  stripe?: { secretKey: string; proPriceId: string; agencyPriceId?: string; agency75PriceId?: string; plusPriceId?: string };
   fetch?: typeof fetch;
   /** Told once per new subscription (adconversions.ts reports it for a user who came from a ChatGPT ad; paid-alert.ts mails the operator). */
   onPaid?: (userId: string, plan: Plan, subId: string) => void;
@@ -48,17 +48,21 @@ export class Billing {
 
   get agencyEnabled(): boolean { return this.enabled && Boolean(this.d.stripe?.agencyPriceId); }
   get plusEnabled(): boolean { return this.enabled && Boolean(this.d.stripe?.plusPriceId); }
+  /** Agency 75 is sold above Agency, so it needs Agency's price too. */
+  get agency75Enabled(): boolean { return this.agencyEnabled && Boolean(this.d.stripe?.agency75PriceId); }
 
   /**
-   * A link for one user, valid for a week. Null when billing (or, for "agency"/"plus", that plan) isn't configured.
-   * "agency" and "plus" are the upgrade link with plan=…: which plan to buy is the user's choice, so it isn't signed.
+   * A link for one user, valid for a week. Null when billing (or, for "agency"/"agency75"/"plus", that plan) isn't configured.
+   * "agency", "agency75" and "plus" are the upgrade link with plan=…: which plan to buy is the user's choice, so it isn't signed.
    */
-  link(kind: "upgrade" | "billing" | "agency" | "plus", userId: string, src?: LinkSrc): string | null {
-    if (!this.enabled || (kind === "agency" && !this.agencyEnabled) || (kind === "plus" && !this.plusEnabled)) return null;
-    const k = kind === "agency" || kind === "plus" ? "upgrade" : kind;
+  link(kind: "upgrade" | "billing" | "agency" | "agency75" | "plus", userId: string, src?: LinkSrc): string | null {
+    if (!this.enabled || (kind === "agency" && !this.agencyEnabled) || (kind === "agency75" && !this.agency75Enabled)
+      || (kind === "plus" && !this.plusEnabled)) return null;
+    const plan = kind === "agency" || kind === "agency75" || kind === "plus";
+    const k = plan ? "upgrade" : kind;
     const payload = `${userId}.${now() + LINK_TTL}`;
     // src isn't signed: it only labels the click for the funnel.
-    return `${this.d.baseUrl}/${k}?t=${payload}.${this.sign(`${k}:${payload}`)}${kind === "agency" || kind === "plus" ? `&plan=${kind}` : ""}${src && k === "upgrade" ? `&src=${src}` : ""}`;
+    return `${this.d.baseUrl}/${k}?t=${payload}.${this.sign(`${k}:${payload}`)}${plan ? `&plan=${kind}` : ""}${src && k === "upgrade" ? `&src=${src}` : ""}`;
   }
 
   /**
@@ -77,9 +81,10 @@ export class Billing {
     } catch { /* best effort */ }
   }
 
-  /** The plan a live subscription pays for: Agency or Plus by its price, anything else Pro (the old $49 Pro price included). */
+  /** The plan a live subscription pays for: Agency 75, Agency or Plus by its price, anything else Pro (the old $49 Pro price included). */
   private planOf(sub: any): Plan {
     const prices = (sub?.items?.data ?? []).map((i: any) => i.price?.id);
+    if (this.d.stripe?.agency75PriceId && prices.includes(this.d.stripe.agency75PriceId)) return "agency75";
     if (this.d.stripe?.agencyPriceId && prices.includes(this.d.stripe.agencyPriceId)) return "agency";
     return this.d.stripe?.plusPriceId && prices.includes(this.d.stripe.plusPriceId) ? "plus" : "pro";
   }
@@ -228,7 +233,8 @@ export class Billing {
       const u = userId ? this.user(userId) : undefined;
       if (!u || !this.enabled) return expired(res);
       this.track(u.id, "upgrade_click", SRCS.has(String(req.query.src)) ? String(req.query.src) : null);
-      const want: Plan = req.query.plan === "agency" && this.agencyEnabled ? "agency" : req.query.plan === "plus" && this.plusEnabled ? "plus" : "pro";
+      const want: Plan = req.query.plan === "agency75" && this.agency75Enabled ? "agency75" : req.query.plan === "agency" && this.agencyEnabled ? "agency"
+        : req.query.plan === "plus" && this.plusEnabled ? "plus" : "pro";
       const name = planLabel(want);
       if (u.plan === want) return send(res, 200, `Already on ${name}`, `<p>${esc(u.email)} is already on Camberstack ${name}. Go back to your AI assistant and carry on.</p>`);
       // Already paying for the other plan: a second subscription would bill twice, so switch in Stripe's billing portal.
@@ -242,7 +248,7 @@ export class Billing {
       try {
         const s = await this.stripe("checkout/sessions", {
           mode: "subscription",
-          "line_items[0][price]": want === "agency" ? this.d.stripe!.agencyPriceId! : want === "plus" ? this.d.stripe!.plusPriceId! : this.d.stripe!.proPriceId,
+          "line_items[0][price]": want === "agency75" ? this.d.stripe!.agency75PriceId! : want === "agency" ? this.d.stripe!.agencyPriceId! : want === "plus" ? this.d.stripe!.plusPriceId! : this.d.stripe!.proPriceId,
           "metadata[plan]": want,
           "line_items[0][quantity]": "1",
           client_reference_id: u.id,
@@ -271,7 +277,7 @@ export class Billing {
         const plan = this.planOf(sub), name = planLabel(plan);
         send(res, 200, `You're on ${name}`, `<p><strong>Thanks, you're on Camberstack ${name}.</strong></p>
 <p>Go back to your AI assistant and ask it to try again. ${plan === "plus" ? "Plus has unlimited applied changes on 1 Google Ads account."
-  : `${name} has unlimited applied changes on up to ${plan === "agency" ? AGENCY_ACCOUNTS : PRO_ACCOUNTS} Google Ads accounts.`}</p>
+  : `${name} has unlimited applied changes on up to ${planAccounts(plan)} Google Ads accounts.`}</p>
 <p><a class="btn" href="/account">Go to your account</a></p>
 <p class="muted">Change your card or cancel any time from your account page.</p>`);
       } catch (e) {

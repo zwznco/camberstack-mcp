@@ -12,13 +12,32 @@ export const PRO_ACCOUNTS = 5;
 export const AGENCY_PRICE_LABEL = "$49/month";
 /** Google Ads accounts Agency covers at a time. */
 export const AGENCY_ACCOUNTS = 25;
+/**
+ * Agency 75 (README §Pricing, planned 2026-11-08, built 2026-11-29): the tier above Agency, about 3× the accounts for 2× the
+ * price. Plan value `agency75`; sold only once STRIPE_AGENCY75_PRICE_ID is set (agency75On).
+ */
+export const AGENCY75_PRICE_LABEL = "$99/month";
+export const AGENCY75_ACCOUNTS = 75;
 /** users.plan: free, or a paid plan its Stripe subscription's price decides (billing.ts). */
-export type Plan = "free" | "plus" | "pro" | "agency";
+export type Plan = "free" | "plus" | "pro" | "agency" | "agency75";
+/** The paid plans, smallest first. */
+export const PAID_PLANS = ["plus", "pro", "agency", "agency75"] as const;
 /** SQL for a paying user: `alias` is "u." or "". A plan with no Stripe subscription (PRO_EMAILS) doesn't count. */
-export const payingSql = (alias = "") => `${alias}plan IN ('plus', 'pro', 'agency') AND coalesce(${alias}stripe_sub, '') != ''`;
-export const isPaid = (plan: string | null | undefined) => plan === "plus" || plan === "pro" || plan === "agency";
-/** "Plus" / "Pro" / "Agency" / "Free". */
-export const planLabel = (plan: string) => plan === "agency" ? "Agency" : plan === "pro" ? "Pro" : plan === "plus" ? "Plus" : "Free";
+export const payingSql = (alias = "") => `${alias}plan IN (${PAID_PLANS.map((p) => `'${p}'`).join(", ")}) AND coalesce(${alias}stripe_sub, '') != ''`;
+export const isPaid = (plan: string | null | undefined) => (PAID_PLANS as readonly string[]).includes(plan ?? "");
+/** "Plus" / "Pro" / "Agency" / "Agency 75" / "Free". */
+export const planLabel = (plan: string) => plan === "agency75" ? "Agency 75" : plan === "agency" ? "Agency" : plan === "pro" ? "Pro" : plan === "plus" ? "Plus" : "Free";
+/** Google Ads accounts a paid plan covers at a time. */
+export const planAccounts = (plan: string) => plan === "agency75" ? AGENCY75_ACCOUNTS : plan === "agency" ? AGENCY_ACCOUNTS : plan === "pro" ? PRO_ACCOUNTS : PLUS_ACCOUNTS;
+/** "$7/month" … "$99/month"; Free is "$0". */
+export const planPrice = (plan: string) => plan === "agency75" ? AGENCY75_PRICE_LABEL : plan === "agency" ? AGENCY_PRICE_LABEL : plan === "pro" ? PRO_PRICE_LABEL : plan === "plus" ? PLUS_PRICE_LABEL : "$0";
+
+/** Whether Agency 75 is sold (server.ts sets it at boot from billing.agency75Enabled), read by every page and email that lists the plans. */
+let agency75Value = false;
+export const setAgency75 = (on: boolean) => { agency75Value = on; };
+export const agency75On = () => agency75Value;
+/** ", and Agency 75 up to 75 for $99/month" when it's sold; "" otherwise. For the sentences that list every plan. */
+export const agency75Clause = (withPrice = true) => agency75Value ? `, and Agency 75 up to ${AGENCY75_ACCOUNTS}${withPrice ? ` for ${AGENCY75_PRICE_LABEL}` : ""}` : "";
 /** Plans are sized in Google Ads accounts used over this rolling window (session.ts accountsInUse). */
 export const ACCOUNT_WINDOW_DAYS = 30;
 /** Error text the account gate starts with; lifecycle.ts finds blocked users by it in tool_calls. */

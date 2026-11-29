@@ -7,6 +7,10 @@ export interface Release { version: string; date: string; summary: string; items
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.50.0", date: "2026-11-29",
+    summary: "New plan: Agency 75 covers up to 75 Google Ads accounts for $99/month. Agency users can switch from their account page, and the difference is prorated.",
+  },
+  {
     version: "0.49.5", date: "2026-11-29",
     summary: "Your AI can now change the default value and click window of a conversion imported from Google Analytics, with undo. Only its attribution stays locked, because Google doesn't allow changing it there.",
   },

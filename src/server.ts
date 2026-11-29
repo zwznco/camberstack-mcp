@@ -28,7 +28,7 @@ import { Survey } from "./survey.js";
 import { CancelSurvey } from "./cancel-survey.js";
 import { CHANGELOG } from "./changelog.js";
 import { aboutPage, changelogPage, docsPage, errorPage, infoPage, surveyPage, homePage, chatgptGuidePage, chatgptGuidePagePt, chatgptGuidePageEs, claudeGuidePage, geminiGuidePage, adsMcpServersPage, llmsTxt, merchantCenterPage, analyticsPage, tagManagerPage, plansPage, privacyPage, robotsTxt, searchConsolePage, SITEMAP_PATHS, sitemapXml, termsPage, toolsPage } from "./pages.js";
-import { setChangeCap } from "./plans.js";
+import { AGENCY75_ACCOUNTS, setAgency75, setChangeCap } from "./plans.js";
 import { indexNowKey, pageDates, pingIndexNow } from "./lastmod.js";
 import { readCookie } from "./http.js";
 import { initErrorReporting, reportError } from "./sentry.js";
@@ -83,6 +83,8 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
   },
     onCancel: (id, plan, endsAt) => { void notifyCancelled(alertDeps, id, plan, endsAt); },
     signingKey: deriveKey(cfg.encryptionKey, "billing-links") });
+  // Every page and email that lists the plans reads this (plans.ts agency75On).
+  setAgency75(billing.agency75Enabled);
   // Same key as unsubscribe links (a different message is signed). A note from its page is feedback like any other.
   const cancelSurvey = new CancelSurvey({ db, baseUrl: cfg.baseUrl, signingKey: lifecycleSigningKey(cfg.encryptionKey),
     submit: (email, message) => submitFeedback({ db, mailFetch: overrides.mailFetch, operator,
@@ -92,6 +94,7 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
     signingKey: lifecycleSigningKey(cfg.encryptionKey),
     upgradeLink: (userId) => billing.link("upgrade", userId, "email"),
     agencyLink: (userId) => billing.link("agency", userId, "email"),
+    agency75Link: (userId) => billing.link("agency75", userId, "email"),
     plusLink: (userId) => billing.link("plus", userId, "email"),
     cancelLinks: (userId) => cancelSurvey.links(userId),
   });
@@ -111,7 +114,8 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
   const deps: SessionDeps = {
     db, baseUrl: cfg.baseUrl, google: cfg.google, encryptionKey: cfg.encryptionKey,
     freeAccounts: cfg.freeAccounts, proAccounts: cfg.proAccounts, proEmails: cfg.proEmails,
-    agencyAccounts: billing.agencyEnabled ? cfg.agencyAccounts : undefined, plusAvailable: billing.plusEnabled,
+    agencyAccounts: billing.agencyEnabled ? cfg.agencyAccounts : undefined,
+    agency75Accounts: billing.agency75Enabled ? AGENCY75_ACCOUNTS : undefined, plusAvailable: billing.plusEnabled,
     billingLink: (kind, userId) => billing.link(kind, userId, "tool"), plansLink: (userId) => billing.plansLink(userId),
     refreshPlan: (userId) => billing.refreshPlan(userId),
     grantLink: (kind, userId) => grants.link(kind, userId), ...overrides,

@@ -172,6 +172,40 @@ describe("Agency plan billing", () => {
   });
 });
 
+describe("Agency 75 plan", () => {
+  const db = openDb(":memory:");
+  const stripe = fakeStripe();
+  const billing = new Billing({ db, baseUrl: "http://x", signingKey: Buffer.alloc(32, 1), fetch: stripe.f,
+    stripe: { secretKey: "sk", proPriceId: PRO, agencyPriceId: AGENCY, agency75PriceId: "price_agency75" } });
+  let base = "";
+  let server: ReturnType<ReturnType<typeof express>["listen"]>;
+  beforeAll(async () => {
+    const app = express();
+    billing.mount(app, (title, body) => `<h1>${title}</h1>${body}`);
+    server = await new Promise((r) => { const s = app.listen(0, () => r(s)); });
+    base = `http://localhost:${(server.address() as AddressInfo).port}`;
+  });
+  afterAll(() => server?.close());
+  const visit = (link: string) => fetch(link.replace("http://x", base), { redirect: "manual" });
+
+  it("checks out on its own price and settles as agency75; not sold without its price, or without Agency's", async () => {
+    db.prepare("INSERT INTO users (id, google_sub, email, plan, created_at) VALUES ('a', 'g-a', 'a@example.com', 'free', ?)").run(now());
+    const link = billing.link("agency75", "a")!;
+    expect(link).toMatch(/&plan=agency75$/);
+    expect((await visit(link)).headers.get("location")).toBe("https://checkout.stripe.test/price_agency75");
+    expect(stripe.created.at(-1)).toMatchObject({ "line_items[0][price]": "price_agency75", "metadata[plan]": "agency75" });
+    stripe.subs.set("sub_a", { status: "active", price: "price_agency75" });
+    stripe.sessions.set("cs_a", { id: "cs_a", status: "complete", metadata: { app: "camberstack-mcp" }, client_reference_id: "a", customer: "cus_a", subscription: "sub_a" });
+    const page = await (await visit(`${base}/upgraded?session_id=cs_a`)).text();
+    expect(page).toContain("you're on Camberstack Agency 75");
+    expect(page).toContain("up to 75 Google Ads accounts");
+    expect((db.prepare("SELECT plan FROM users WHERE id = 'a'").get() as { plan: string }).plan).toBe("agency75");
+    const k = Buffer.alloc(32, 1);
+    expect(new Billing({ db, baseUrl: "http://x", signingKey: k, stripe: { secretKey: "sk", proPriceId: PRO, agencyPriceId: AGENCY } }).link("agency75", "a")).toBeNull();
+    expect(new Billing({ db, baseUrl: "http://x", signingKey: k, stripe: { secretKey: "sk", proPriceId: PRO, agency75PriceId: "price_agency75" } }).agency75Enabled).toBe(false);
+  });
+});
+
 describe("Agency plan in a session", () => {
   const db = openDb(":memory:");
   const links = (kind: string, id: string) => `http://x/${kind}/${id}`;
@@ -192,5 +226,21 @@ describe("Agency plan in a session", () => {
     expect(pro.plan()).toMatchObject({ plan: "pro", accounts_included: 5, agency_upgrade_url: "http://x/agency/s2" });
     const free = await session("s3", "free", null);
     expect(free.plan()).toMatchObject({ plan: "free", upgrade_url: "http://x/upgrade/s3", agency_upgrade_url: "http://x/agency/s3" });
+  });
+
+  it("with Agency 75 sold: Agency is offered the switch, Agency 75 covers 75 and is offered nothing", async () => {
+    const { UserSession } = await import("./session.js");
+    const load = (id: string, plan: string) => {
+      db.prepare("INSERT INTO users (id, google_sub, email, plan, stripe_customer, stripe_sub, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .run(id, `g-${id}`, `${id}@example.com`, plan, `cus_${id}`, `sub_${id}`, now());
+      return UserSession.load({ db, baseUrl: "http://x", google: { clientId: "c", clientSecret: "s" }, encryptionKey: Buffer.alloc(32, 2),
+        freeAccounts: 1, proAccounts: 5, agencyAccounts: 25, agency75Accounts: 75, proEmails: new Set(), billingLink: links } as never, id);
+    };
+    const agency = await load("t1", "agency");
+    expect(agency.plan()).toMatchObject({ plan: "agency", accounts_included: 25, agency75_upgrade_url: "http://x/agency75/t1" });
+    const top = await load("t2", "agency75");
+    expect([top.planName, top.accountLimit]).toEqual(["agency75", 75]);
+    expect(top.plan()).toMatchObject({ plan: "agency75", accounts_included: 75, manage_billing: "http://x/billing/t2" });
+    expect(top.plan()).not.toHaveProperty("agency75_upgrade_url");
   });
 });

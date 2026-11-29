@@ -10,7 +10,7 @@ import {
   AdsApiError, AdsClient, NotConnectedError, NotGrantedError, SEARCH_CONSOLE_SCOPE, SearchConsoleClient, micros, refreshGoogleToken, revokeGoogleToken,
   type GoogleCreds, type GrantKind, type SearchAnalyticsRequest, type SearchAnalyticsRow, type UrlInspection,
 } from "./google.js";
-import { ACCOUNT_CHOICE_PREFIX, ACCOUNT_WINDOW_DAYS, CHANGE_LIMIT_PREFIX, FREE_TOOLS, PLUS_FEATURE_PREFIX, PLUS_TOOLS, TREND_REPORT, changeCap, changeCapFrom, freeChanges, AGENCY_PRICE_LABEL, PLAN_LIMIT_PREFIX, PLUS_ACCOUNTS, PLUS_PRICE_LABEL, PRO_PRICE_LABEL, SwitchNotice, accountsLabel, isPaid, poolOf, planLabel, type Plan, type Pool } from "./plans.js";
+import { ACCOUNT_CHOICE_PREFIX, ACCOUNT_WINDOW_DAYS, CHANGE_LIMIT_PREFIX, FREE_TOOLS, PLUS_FEATURE_PREFIX, PLUS_TOOLS, TREND_REPORT, changeCap, changeCapFrom, freeChanges, AGENCY_PRICE_LABEL, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, PLAN_LIMIT_PREFIX, PLUS_ACCOUNTS, PLUS_PRICE_LABEL, PRO_PRICE_LABEL, SwitchNotice, accountsLabel, isPaid, poolOf, planLabel, type Plan, type Pool } from "./plans.js";
 import { AnalyticsClient, DEMO_PROPERTY, DemoAnalytics, routedAnalytics, type Analytics } from "./ga4.js";
 import { oneRowPerOffer, DEMO_MERCHANT, DemoMerchant, MerchantClient, OverrideStore, routedMerchant, type Merchant, type MerchantAccount } from "./merchant.js";
 import { McChangeSchema, isMcTarget, resolveMcChange, writeMc, type McChange, type McOp, type McResolved } from "./merchant-changes.js";
@@ -174,13 +174,15 @@ export interface SessionDeps {
   proAccounts: number;
   /** Agency's accounts at a time; unset = no Agency plan (tests, and billing without STRIPE_AGENCY_PRICE_ID). */
   agencyAccounts?: number;
+  /** Agency 75's accounts at a time; unset = not sold (STRIPE_AGENCY75_PRICE_ID). */
+  agency75Accounts?: number;
   /** Plus is sold (STRIPE_PLUS_PRICE_ID). It is offered only while the change cap is on: without it, Free is the same. */
   plusAvailable?: boolean;
   proEmails: Set<string>;
   /** Asks Stripe whether this user just paid; true when that made them Pro (billing.ts refreshPlan). */
   refreshPlan?: (userId: string) => Promise<boolean>;
   /** Signed per-user billing links (billing.ts); null when billing isn't configured. */
-  billingLink?: (kind: "upgrade" | "billing" | "agency" | "plus", userId: string) => string | null;
+  billingLink?: (kind: "upgrade" | "billing" | "agency" | "agency75" | "plus", userId: string) => string | null;
   /** A personal /plans link, so a view counts in the paywall funnel (billing.ts plansLink). */
   plansLink?: (userId: string) => string;
   /** Tests inject a fake. */
@@ -345,16 +347,18 @@ export class UserSession {
   }
 
   get planName(): Plan {
-    return this.user.plan === "agency" ? "agency" : this.user.plan === "plus" ? "plus" : this.isPro ? "pro" : "free";
+    return this.user.plan === "agency75" ? "agency75" : this.user.plan === "agency" ? "agency" : this.user.plan === "plus" ? "plus" : this.isPro ? "pro" : "free";
   }
 
   get accountLimit(): number {
     const p = this.planName;
+    // A plan no longer sold keeps its own size: whoever pays for it gets what they bought.
+    if (p === "agency75") return AGENCY75_ACCOUNTS;
     return p === "agency" ? this.deps.agencyAccounts ?? this.deps.proAccounts : p === "pro" ? this.deps.proAccounts : p === "plus" ? PLUS_ACCOUNTS : this.deps.freeAccounts;
   }
 
   /**
-   * The plan with more Google Ads accounts, if it's offered: Pro from Free or Plus, Agency from Pro. Never on ChatGPT (no
+   * The plan with more Google Ads accounts, if it's offered: Pro from Free or Plus, Agency from Pro, Agency 75 from Agency. Never on ChatGPT (no
    * upgrade pitches there). A paying Plus user's link goes to Stripe's billing portal, which switches the subscription.
    */
   private nextPlan(): { plan: Plan; price: string; accounts_included: number; upgrade_url: string | null } | null {
@@ -365,6 +369,10 @@ export class UserSession {
     if (p === "pro" && this.deps.agencyAccounts) {
       const url = this.deps.billingLink?.("agency", this.user.id) ?? null;
       return url ? { plan: "agency", price: AGENCY_PRICE_LABEL, accounts_included: this.deps.agencyAccounts, upgrade_url: url } : null;
+    }
+    if (p === "agency" && this.deps.agency75Accounts) {
+      const url = this.deps.billingLink?.("agency75", this.user.id) ?? null;
+      return url ? { plan: "agency75", price: AGENCY75_PRICE_LABEL, accounts_included: this.deps.agency75Accounts, upgrade_url: url } : null;
     }
     return null;
   }
@@ -589,13 +597,16 @@ export class UserSession {
     }
     const url = this.deps.billingLink?.("upgrade", this.user.id) ?? null;
     const agency = this.deps.agencyAccounts ? this.deps.billingLink?.("agency", this.user.id) ?? null : null;
+    const agency75 = agency && this.deps.agency75Accounts ? this.deps.billingLink?.("agency75", this.user.id) ?? null : null;
     throw new SwitchNotice(`${used} (${st.used.join(", ")}). Pro (${PRO_PRICE_LABEL}) covers up to ${this.deps.proAccounts}, `
-      + `so ${cid} works right away${agency ? `; Agency (${AGENCY_PRICE_LABEL}) up to ${this.deps.agencyAccounts}` : ""}. On Free, ${wait}. The Free plan ${rule}`,
+      + `so ${cid} works right away${agency ? `; Agency (${AGENCY_PRICE_LABEL}) up to ${this.deps.agencyAccounts}` : ""}`
+      + `${agency75 ? `; Agency 75 (${AGENCY75_PRICE_LABEL}) up to ${this.deps.agency75Accounts}` : ""}. On Free, ${wait}. The Free plan ${rule}`,
       { stop: "plan_limit", ...common,
         upgrade: { plan: "pro", price: PRO_PRICE_LABEL, accounts_included: this.deps.proAccounts, cancel: "any time",
           upgrade_url: url, upgrade_url_expires: url ? "7 days; personal to this user" : null,
           pricing_page: url ? null : `${this.deps.baseUrl}/#pricing` },
-        ...(agency ? { or_agency: { plan: "agency", price: AGENCY_PRICE_LABEL, accounts_included: this.deps.agencyAccounts, upgrade_url: agency } } : {}) });
+        ...(agency ? { or_agency: { plan: "agency", price: AGENCY_PRICE_LABEL, accounts_included: this.deps.agencyAccounts, upgrade_url: agency } } : {}),
+        ...(agency75 ? { or_agency75: { plan: "agency75", price: AGENCY75_PRICE_LABEL, accounts_included: this.deps.agency75Accounts, upgrade_url: agency75 } } : {}) });
   }
 
   /**
@@ -670,6 +681,8 @@ export class UserSession {
     const plusUrl = this.plusOffered && !this.isPro ? this.deps.billingLink?.("plus", this.user.id) ?? null : null;
     const agencyUrl = this.deps.agencyAccounts ? this.deps.billingLink?.("agency", this.user.id) ?? null : null;
     const agency = agencyUrl ? { agency: `up to ${accountsLabel(this.deps.agencyAccounts!)}, ${AGENCY_PRICE_LABEL}, cancel any time`, agency_upgrade_url: agencyUrl } : {};
+    const agency75Url = this.deps.agency75Accounts ? this.deps.billingLink?.("agency75", this.user.id) ?? null : null;
+    const agency75 = agency75Url ? { agency75: `up to ${accountsLabel(this.deps.agency75Accounts!)}, ${AGENCY75_PRICE_LABEL}, cancel any time`, agency75_upgrade_url: agency75Url } : {};
     const account_page = `${this.deps.baseUrl}/account`;
     const usage = this.planUsage();
     return this.isPro
@@ -679,14 +692,15 @@ export class UserSession {
           ...(isPaid(this.user.plan) && this.user.stripe_customer
             ? { manage_billing: this.deps.billingLink?.("billing", this.user.id) ?? null }
             : { complimentary: true, manage_billing: null }),
-          // Plus → Pro and Pro → Agency switch on the billing page (Stripe's portal), with the difference prorated.
-          ...(this.planName === "pro" ? agency : {}),
+          // Plus → Pro, Pro → Agency and Agency → Agency 75 switch on the billing page (Stripe's portal), with the difference prorated.
+          ...(this.planName === "pro" ? { ...agency, ...agency75 } : {}),
+          ...(this.planName === "agency" ? agency75 : {}),
           ...(this.planName === "plus" && upgrade ? { pro: `${changeCap() ? "unlimited applied changes, on " : ""}up to ${accountsLabel(this.deps.proAccounts)}, ${PRO_PRICE_LABEL}, cancel any time`, pro_upgrade_url: upgrade } : {}) }
       : { plan: "free", account_page, ...usage, ...this.changeUsage(),
           included: this.freeIncluded(),
           ...(plusUrl ? { plus: `unlimited applied changes and ${TREND_REPORT}, on 1 Google Ads account, ${PLUS_PRICE_LABEL}, cancel any time`, plus_upgrade_url: plusUrl } : {}),
           pro: `${changeCap() ? "unlimited applied changes and the trend report, on " : "the trend report, on "}up to ${accountsLabel(this.deps.proAccounts)}, ${PRO_PRICE_LABEL}, cancel any time`,
-          upgrade_url: upgrade, ...agency,
+          upgrade_url: upgrade, ...agency, ...agency75,
           note: upgrade ? "upgrade_url is personal to this user and expires in 7 days." : "Upgrades are not open yet." };
   }
 

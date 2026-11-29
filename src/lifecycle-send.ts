@@ -9,7 +9,7 @@ import { openDb } from "./db.js";
 import { deriveKey } from "./crypto.js";
 import { Billing } from "./billing.js";
 import { Lifecycle, lifecycleSigningKey } from "./lifecycle.js";
-import { setChangeCap } from "./plans.js";
+import { setAgency75, setChangeCap } from "./plans.js";
 
 const who = (process.argv[2] ?? "").trim().toLowerCase();
 const send = process.argv.includes("--send");
@@ -20,10 +20,12 @@ const db = openDb(cfg.dataDir);
 const u = db.prepare("SELECT id, email FROM users WHERE lower(email) = ? OR id = ?").get(who, who) as { id: string; email: string } | undefined;
 if (!u) { console.error("no such user"); process.exit(1); }
 const billing = new Billing({ db, baseUrl: cfg.baseUrl, stripe: cfg.stripe, onPaid: () => {}, signingKey: deriveKey(cfg.encryptionKey, "billing-links") });
+setAgency75(billing.agency75Enabled);
 const lc = new Lifecycle({ db, baseUrl: cfg.baseUrl, mail: cfg.mail, internalEmails: new Set([...cfg.adminEmails, ...cfg.proEmails]),
   signingKey: lifecycleSigningKey(cfg.encryptionKey),
   upgradeLink: (id) => billing.link("upgrade", id, "email"),
   agencyLink: (id) => billing.link("agency", id, "email"),
+  agency75Link: (id) => billing.link("agency75", id, "email"),
   plusLink: (id) => billing.link("plus", id, "email") });
 const due = lc.pending(u.id);
 if (!due.length) { console.error("nothing due for this user (already sent, not eligible, or held by spacing)"); process.exit(1); }

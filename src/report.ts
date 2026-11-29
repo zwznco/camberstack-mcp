@@ -15,7 +15,7 @@ import { SC_TARGET } from "./search-console-changes.js";
 import { now } from "./db.js";
 import { CHANGES_COUNTED_FROM, capCounted } from "./session.js";
 import { ADS_SCOPE, ANALYTICS_EDIT_SCOPE, ANALYTICS_SCOPE, MERCHANT_SCOPE, SEARCH_CONSOLE_READONLY_SCOPE, SEARCH_CONSOLE_SCOPE, TAG_MANAGER_SCOPES } from "./google.js";
-import { ACCOUNT_WINDOW_DAYS, AGENCY_PRICE_LABEL, SERVICE_LABELS, listedServices, CHANGE_LIMIT_PREFIX, PLAN_LIMIT_PREFIX, PLUS_PRICE_LABEL, changeCap, changeCapFrom, PRO_PRICE_LABEL, SWITCH_NOTICE_PREFIX, payingSql } from "./plans.js";
+import { ACCOUNT_WINDOW_DAYS, AGENCY_PRICE_LABEL, AGENCY75_PRICE_LABEL, SERVICE_LABELS, listedServices, CHANGE_LIMIT_PREFIX, PLAN_LIMIT_PREFIX, PLUS_PRICE_LABEL, changeCap, changeCapFrom, PRO_PRICE_LABEL, SWITCH_NOTICE_PREFIX, payingSql } from "./plans.js";
 
 /** SQL: the client `cl` (a clients row) is ChatGPT's, by its redirect URIs. */
 const CHATGPT_CLIENT = "EXISTS (SELECT 1 FROM json_each(cl.info, '$.redirect_uris') WHERE value LIKE 'https://chatgpt.com/%')";
@@ -34,7 +34,7 @@ const CHANGES_IN = `(SELECT CASE WHEN p.applied_at < ${CHANGES_COUNTED_FROM} THE
   FROM json_each(p.changes) WHERE coalesce(json_extract(value, '$.type'), '') != 'publish_container')`;
 /** Monthly dollars per paid plan, from the labels the site shows, so the two can't drift. */
 export const MONTHLY: Record<string, number> = Object.fromEntries(
-  ([["plus", PLUS_PRICE_LABEL], ["pro", PRO_PRICE_LABEL], ["agency", AGENCY_PRICE_LABEL]] as const).map(([p, l]) => [p, Number(l.match(/\d+/)?.[0] ?? 0)]));
+  ([["plus", PLUS_PRICE_LABEL], ["pro", PRO_PRICE_LABEL], ["agency", AGENCY_PRICE_LABEL], ["agency75", AGENCY75_PRICE_LABEL]] as const).map(([p, l]) => [p, Number(l.match(/\d+/)?.[0] ?? 0)]));
 
 export interface ReportOptions {
   days: number;

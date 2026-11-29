@@ -9,7 +9,7 @@ import { fieldQuery, queryShape } from "./gaql.js";
 import { GA_TARGET, PUBLIC_GA_CHANGES, PublicGaChangeSchema, gaSetup } from "./ga4-changes.js";
 import { PUBLIC_SC_CHANGES, SC_TARGET, ScChangeSchema } from "./search-console-changes.js";
 import { FEEDBACK_KINDS, type FeedbackKind } from "./feedback.js";
-import { ACCOUNT_WINDOW_DAYS, AGENCY_ACCOUNTS, PLUS_TOOLS, PRO_ACCOUNTS, PlanLimitError, SwitchNotice, type Service } from "./plans.js";
+import { ACCOUNT_WINDOW_DAYS, AGENCY_ACCOUNTS, AGENCY75_ACCOUNTS, PLUS_TOOLS, agency75On, PRO_ACCOUNTS, PlanLimitError, SwitchNotice, type Service } from "./plans.js";
 import { DEMO_SITE } from "./demo.js";
 import { isDemo, type Account, type ScWindowOpts, type UserSession } from "./session.js";
 import { isUnexpected, reportError } from "./sentry.js";
@@ -20,7 +20,7 @@ import { NotGrantedError, grantName } from "./google.js";
 import { adsReport, campaignDetails, conversionTracking, keywordsReport, searchTerms } from "./reads.js";
 
 const SERVER_NAME = "camberstack";
-export const SERVER_VERSION = "0.49.5";
+export const SERVER_VERSION = "0.50.0";
 
 const INSTRUCTIONS = `Camberstack connects the user's Google Ads account.
 Start with list_accounts. Answer the user's questions with account_overview, campaign_details, conversion_tracking, search_terms_report, ads_report and keywords_report; performance_trend (Plus and above) for what changed lately and why; run_gaql (read-only) for anything they don't cover. To change something: propose_changes → show the user the summary and ask for approval → apply_changes.
@@ -296,7 +296,8 @@ export function buildServer(session: () => UserSession, log: (c: ToolCall) => vo
         plan: s.planName, accounts_included: s.accountLimit, active_accounts: st.active,
         read_only_preview: `account_overview on a locked account gives a read-only look without taking it, once per account every ${ACCOUNT_WINDOW_DAYS} days`,
         switching: `None: this plan's accounts are taken. Another opens on ${st.opensOn} if ${st.active.at(-1)} isn't used again before then`
-            + (s.chatgpt || s.planName === "agency" ? "." : s.planName === "plus" ? ", or on Pro or Agency, which cover more (the billing tool has the switch link)."
+            + (s.chatgpt || s.planName === "agency75" ? "." : s.planName === "agency" ? (agency75On() ? ", or on Agency 75, which covers more (the billing tool has the switch link)." : ".")
+              : s.planName === "plus" ? ", or on Pro or Agency, which cover more (the billing tool has the switch link)."
               : s.isPro ? ", or on Agency, which covers more (the billing tool has the switch link)."
               : ", or on Pro or Agency, which cover more (the billing tool has the upgrade links)."),
       } } : {}),
@@ -888,7 +889,7 @@ export function buildServer(session: () => UserSession, log: (c: ToolCall) => vo
     title: "Plan and billing",
     description: o.chatgpt
       ? "Shows the user's Camberstack plan: Google Ads accounts used in the last 30 days against the plan's limit, and on Free the applied changes used. This is the Camberstack subscription only, not a Google Ads account's own billing, invoices or ad spend."
-      : `Shows the user's Camberstack plan: the Google Ads accounts used in the last 30 days against the number the plan covers (Free 1, Plus 1, Pro ${PRO_ACCOUNTS}, Agency ${AGENCY_ACCOUNTS}), and on Free the applied changes used of those included. Returns personal links to upgrade (Free to Plus or Pro, Plus to Pro, Pro to Agency) or to change card and cancel (paid plans). This is the Camberstack subscription only, not a Google Ads account's own billing, invoices or ad spend.`,
+      : `Shows the user's Camberstack plan: the Google Ads accounts used in the last 30 days against the number the plan covers (Free 1, Plus 1, Pro ${PRO_ACCOUNTS}, Agency ${AGENCY_ACCOUNTS}${agency75On() ? `, Agency 75 ${AGENCY75_ACCOUNTS}` : ""}), and on Free the applied changes used of those included. Returns personal links to upgrade (Free to Plus or Pro, Plus to Pro, Pro to Agency${agency75On() ? ", Agency to Agency 75" : ""}) or to change card and cancel (paid plans). This is the Camberstack subscription only, not a Google Ads account's own billing, invoices or ad spend.`,
     annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: false },
   }, () => session().plan());
 

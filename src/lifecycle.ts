@@ -15,7 +15,7 @@
  *                  another upgrade email: the cap is the main paywall, and this email is how ChatGPT users see the offer (2026-11-11)
  *                  limit_reached isn't sent after any upgrade email (limit_reached, switch_wanted or change_limit), nor
  *                  in the same run as change_limit
- *   paid_limit     a paying Plus or Pro user (Stripe, not complimentary) was refused another Google Ads account on that plan,
+ *   paid_limit     a paying Plus, Pro or Agency user (Stripe, not complimentary) was refused another Google Ads account on that plan,
  *                  once the session ends → one note: when another account opens, and the plan above (Plus → Pro,
  *                  Pro → Agency) with a personal link to switch. Once per user. Added 2026-11-12: a Pro user with 16 accounts was
  *                  refused, clicked Agency twice and got no email, since every other upgrade email is for Free only
@@ -47,7 +47,7 @@ import express, { type Express } from "express";
 import type { DB } from "./db.js";
 import { now } from "./db.js";
 import { deriveKey, safeEqual, sign } from "./crypto.js";
-import { ACCOUNT_WINDOW_DAYS, AGENCY_ACCOUNTS, AGENCY_PRICE_LABEL, CHANGE_LIMIT_PREFIX, FREE_TOOLS, PLAN_LIMIT_PREFIX, PLUS_PRICE_LABEL, changeCap, freeChanges, freeChangesShort, PRO_ACCOUNTS, PRO_PRICE_LABEL, PLUS_ACCOUNTS, dateLabel, payingSql, planLabel } from "./plans.js";
+import { ACCOUNT_WINDOW_DAYS, AGENCY_ACCOUNTS, AGENCY_PRICE_LABEL, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, agency75On, planAccounts, planPrice, CHANGE_LIMIT_PREFIX, FREE_TOOLS, PLAN_LIMIT_PREFIX, PLUS_PRICE_LABEL, changeCap, freeChanges, freeChangesShort, PRO_ACCOUNTS, PRO_PRICE_LABEL, PLUS_ACCOUNTS, dateLabel, payingSql, planLabel } from "./plans.js";
 import { DEMO_CID } from "./demo.js";
 import { capCounted } from "./session.js";
 import { DEMO_MERCHANT } from "./merchant.js";
@@ -79,6 +79,8 @@ export interface LifecycleDeps {
   upgradeLink: (userId: string) => string | null;
   /** The upgrade link for Agency (billing.ts link "agency"); null or unset when Agency isn't sold. */
   agencyLink?: (userId: string) => string | null;
+  /** The upgrade link for Agency 75 (billing.ts link "agency75"); null or unset when it isn't sold. */
+  agency75Link?: (userId: string) => string | null;
   /** The upgrade link for Plus (billing.ts link "plus"); null or unset when Plus isn't sold. change_limit pitches it. */
   plusLink?: (userId: string) => string | null;
   /** One-click reasons for cancel_feedback (cancel-survey.ts); unset = that email isn't sent. */
@@ -207,11 +209,11 @@ export class Lifecycle {
       return [{ ...u, opens: new Date((used[used.length - cap]! + ACCOUNT_WINDOW_DAYS * DAY) * 1000).toISOString().slice(0, 10) }];
     });
     // A paying Plus or Pro user refused another Ads account on that plan (the refusal names it: "; Pro covers 5 at a time"),
-    // so a refusal from before they upgraded doesn't count. Comps have no stripe_sub; Agency has no plan above it.
+    // so a refusal from before they upgraded doesn't count. Comps have no stripe_sub; Agency 75 has no plan above it.
     const paid = lastStops<{ plan: string }>(PLAN_LIMIT_PREFIX, { cols: ", u.plan",
       on: `
-        AND instr(c.error, '; ' || CASE u.plan WHEN 'pro' THEN 'Pro' ELSE 'Plus' END || ' covers ') > 0${notMerchant}`,
-      where: `u.enc_refresh IS NOT NULL AND u.email_opt_out = 0 AND u.plan IN ('plus', 'pro') AND coalesce(u.stripe_sub, '') != ''
+        AND instr(c.error, '; ' || CASE u.plan WHEN 'agency' THEN 'Agency' WHEN 'pro' THEN 'Pro' ELSE 'Plus' END || ' covers ') > 0${notMerchant}`,
+      where: `u.enc_refresh IS NOT NULL AND u.email_opt_out = 0 AND u.plan IN ('plus', 'pro', 'agency') AND coalesce(u.stripe_sub, '') != ''
         AND ${notSent("paid_limit")}` });
     // First applied change to a real account (not the demo, not an undo) 2–14 days ago; any plan, connected or not.
     const checkIn = this.d.db.prepare(`SELECT u.id, u.email, u.time_zone, min(p.applied_at) first FROM users u
@@ -239,7 +241,7 @@ export class Lifecycle {
       // Both stops by the time it goes: change_limit only, so one upgrade email, not two.
       ...limit.filter((u) => okNow(u) && !atCap.some((c) => c.id === u.id)).map((u) => ({ kind: "limit_reached" as const, id: u.id, email: u.email, days: 0,
         opens: /opens (?:again )?(?:on )?(\d{4}-\d{2}-\d{2})/.exec(u.error)?.[1] })),
-      ...paid.filter(okNow).filter((u) => u.plan === "plus" || this.d.agencyLink?.(u.id)).map((u) => ({ kind: "paid_limit" as const, id: u.id, email: u.email, days: 0, plan: u.plan,
+      ...paid.filter(okNow).filter((u) => u.plan === "plus" || (u.plan === "pro" ? this.d.agencyLink?.(u.id) : this.d.agency75Link?.(u.id))).map((u) => ({ kind: "paid_limit" as const, id: u.id, email: u.email, days: 0, plan: u.plan,
         opens: /opens (?:on )?(\d{4}-\d{2}-\d{2})/.exec(u.error)?.[1] })),
       ...atCap.filter(okNow).map((u) => ({ kind: "change_limit" as const, id: u.id, email: u.email, days: 0, opens: u.opens,
         afterAccountEmail: accountEmailed.has(u.id), stopped: this.stoppedProposal(u.id, u.error) })),
@@ -268,8 +270,8 @@ export class Lifecycle {
   private render(u: Due): { subject: string; text: string; html: string } {
     return u.kind === "first_steps" ? (u.noAds ? noAdsAccount(u.days) : firstSteps(u.days))
       : u.kind === "limit_reached" ? limitReached(this.d.baseUrl, this.d.upgradeLink(u.id), u.opens)
-      : u.kind === "paid_limit" ? paidLimit(this.d.baseUrl, u.plan === "pro" ? "pro" : "plus",
-        u.plan === "pro" ? this.d.agencyLink?.(u.id) ?? null : this.d.upgradeLink(u.id), u.opens)
+      : u.kind === "paid_limit" ? paidLimit(this.d.baseUrl, u.plan === "agency" ? "agency" : u.plan === "pro" ? "pro" : "plus",
+        u.plan === "agency" ? this.d.agency75Link?.(u.id) ?? null : u.plan === "pro" ? this.d.agencyLink?.(u.id) ?? null : this.d.upgradeLink(u.id), u.opens)
       : u.kind === "change_limit" ? changeLimit(this.d.baseUrl, this.d.plusLink?.(u.id) ?? null, this.d.upgradeLink(u.id), u.opens, u.afterAccountEmail, u.stopped) : checkInEmail();
   }
 
@@ -491,16 +493,17 @@ function limitReached(base: string, upgrade: string | null, opens?: string) {
   const stopped = `Camberstack stopped when you tried it on another Google Ads account. The Free plan covers one account at a time, `
     + `and another opens once your current one has gone ${ACCOUNT_WINDOW_DAYS} days unused${when ? `: on ${when}, if you don't use it before then` : ""}.`;
   const pro = `If you're working on more than one account, Camberstack Pro covers up to ${PRO_ACCOUNTS} accounts, for ${PRO_PRICE_LABEL}, `
-    + `and Agency up to ${AGENCY_ACCOUNTS}, for ${AGENCY_PRICE_LABEL}; cancel any time.`;
+    + `${agency75On() ? "" : "and "}Agency up to ${AGENCY_ACCOUNTS}, for ${AGENCY_PRICE_LABEL}${agency75On() ? `, and Agency 75 up to ${AGENCY75_ACCOUNTS}, for ${AGENCY75_PRICE_LABEL}` : ""}; cancel any time.`;
   const free = `On Free, ${FREE_TOOLS} and ${freeChangesShort()} keep working on your active account, and undo and history always work.`;
   return upgradeEmail({ subject: "Using Camberstack on more than one Google Ads account", stopped, pitch: pro, link: upgrade, cta: "Upgrade to Pro", free, base });
 }
 
-/** A paying Plus or Pro user was refused another account: when one opens, and the plan above with its link (Stripe's billing portal switches the subscription). */
-function paidLimit(base: string, plan: "plus" | "pro", link: string | null, opens?: string) {
+/** A paying Plus, Pro or Agency user was refused another account: when one opens, and the plan above with its link (Stripe's billing portal switches the subscription). */
+function paidLimit(base: string, plan: "plus" | "pro" | "agency", link: string | null, opens?: string) {
   const when = whenLabel(opens);
-  const [name, covers] = plan === "pro" ? ["Pro", PRO_ACCOUNTS] : ["Plus", 1];
-  const [next, nextCovers, price] = plan === "pro" ? ["Agency", AGENCY_ACCOUNTS, AGENCY_PRICE_LABEL] : ["Pro", PRO_ACCOUNTS, PRO_PRICE_LABEL];
+  const [name, covers] = [planLabel(plan), planAccounts(plan)];
+  const up = plan === "agency" ? "agency75" : plan === "pro" ? "agency" : "pro";
+  const [next, nextCovers, price] = [planLabel(up), planAccounts(up), planPrice(up)];
   const stopped = `Camberstack stopped when you tried it on another Google Ads account. Your ${name} plan covers ${covers === 1 ? "one account" : `${covers} accounts`} at a time, `
     + `and another opens once one of them has gone ${ACCOUNT_WINDOW_DAYS} days unused${when ? `: on ${when}, if it isn't used before then` : ""}.`;
   const pitch = `If you're working on more accounts than that, ${next} covers up to ${nextCovers}, for ${price}. You can switch with the link below; cancel any time.`;
@@ -577,8 +580,8 @@ camberstack.io`,
 function welcome(base: string) {
   const ask = "How did each of my Google Ads campaigns do last month?";
   const plans = changeCap()
-    ? `Free covers one Google Ads account, with ${freeChanges()}; Plus (${PLUS_PRICE_LABEL}) has unlimited changes on it, Pro (${PRO_PRICE_LABEL}) on up to ${PRO_ACCOUNTS} accounts, and Agency (${AGENCY_PRICE_LABEL}) up to ${AGENCY_ACCOUNTS}.`
-    : `Free covers one Google Ads account; Pro (${PRO_PRICE_LABEL}) covers up to ${PRO_ACCOUNTS}, and Agency (${AGENCY_PRICE_LABEL}) up to ${AGENCY_ACCOUNTS}.`;
+    ? `Free covers one Google Ads account, with ${freeChanges()}; Plus (${PLUS_PRICE_LABEL}) has unlimited changes on it, Pro (${PRO_PRICE_LABEL}) on up to ${PRO_ACCOUNTS} accounts, ${agency75On() ? "" : "and "}Agency (${AGENCY_PRICE_LABEL}) up to ${AGENCY_ACCOUNTS}${agency75On() ? `, and Agency 75 (${AGENCY75_PRICE_LABEL}) up to ${AGENCY75_ACCOUNTS}` : ""}.`
+    : `Free covers one Google Ads account; Pro (${PRO_PRICE_LABEL}) covers up to ${PRO_ACCOUNTS}, ${agency75On() ? "" : "and "}Agency (${AGENCY_PRICE_LABEL}) up to ${AGENCY_ACCOUNTS}${agency75On() ? `, and Agency 75 (${AGENCY75_PRICE_LABEL}) up to ${AGENCY75_ACCOUNTS}` : ""}.`;
   return {
     subject: "Welcome to Camberstack",
     text: `Hi,
@@ -648,7 +651,8 @@ function plusWelcome(base: string) {
 function proWelcome(base: string, plan: string) {
   if (plan === "plus") return plusWelcome(base);
   const ask = "List my Google Ads accounts";
-  const [name, accounts, price] = plan === "agency" ? ["Agency", AGENCY_ACCOUNTS, AGENCY_PRICE_LABEL] : ["Pro", PRO_ACCOUNTS, PRO_PRICE_LABEL];
+  const p = plan === "agency" || plan === "agency75" ? plan : "pro";
+  const [name, accounts, price] = [planLabel(p), planAccounts(p), planPrice(p)];
   const billing = `${price}, renewing monthly. You can see invoices, change your card or cancel any time from`;
   return paidWelcome({ base, name,
     adds: `${changeCap() ? "unlimited applied changes, on " : ""}up to ${accounts} Google Ads accounts instead of 1. To use another one, ask in Claude or ChatGPT, e.g. "${ask}", then name the one you want.`,
@@ -693,8 +697,7 @@ Camberstack`,
 function planSwitch(base: string, from: string, to: string) {
   const name = planLabel(to), was = planLabel(from);
   const [price, covers] = to === "plus" ? [PLUS_PRICE_LABEL, `unlimited applied changes on ${PLUS_ACCOUNTS} Google Ads account`]
-    : [to === "agency" ? AGENCY_PRICE_LABEL : PRO_PRICE_LABEL,
-      `${changeCap() ? "unlimited applied changes, on " : ""}up to ${to === "agency" ? AGENCY_ACCOUNTS : PRO_ACCOUNTS} Google Ads accounts`];
+    : [planPrice(to), `${changeCap() ? "unlimited applied changes, on " : ""}up to ${planAccounts(to)} Google Ads accounts`];
   const ask = "List my Google Ads accounts";
   const use = to === "plus" ? "" : ` To use another account, ask in Claude or ChatGPT, e.g. "${ask}", then name the one you want.`;
   const useHtml = to === "plus" ? "" : ` To use another account, ask in Claude or ChatGPT, e.g. <em>“${ask}”</em>, then name the one you want.`;

@@ -56,7 +56,7 @@ type Kind = typeof KINDS[number];
 const MAX_ATTEMPTS = 8;
 /** OpenAI credits a conversion to a click for 30 days (our event settings' attribution window). */
 const OPENAI_WINDOW = 30 * 86400;
-const PLAN_CENTS: Record<string, number> = { plus: 700, pro: 1500, agency: 4900 };
+const PLAN_CENTS: Record<string, number> = { plus: 700, pro: 1500, agency: 4900, agency75: 9900 };
 /** An id for OpenAI to dedupe on that isn't our user id. */
 const eventId = (what: string, userId: string) => `${what}_${createHash("sha256").update(`${what}:${userId}`).digest("hex").slice(0, 40)}`;
 

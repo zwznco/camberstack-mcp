@@ -9,7 +9,7 @@ const DAY = 86400;
 /** 10am in Chicago (the fallback zone), so the morning window is open unless a test says otherwise. */
 const MORNING = new Date("2026-10-13T15:00:00Z");
 
-function setup(clock = () => MORNING) {
+function setup(clock = () => MORNING, extra: Partial<ConstructorParameters<typeof Lifecycle>[0]> = {}) {
   const db = openDb(":memory:");
   const sent: any[] = [];
   const lc = new Lifecycle({
@@ -19,6 +19,7 @@ function setup(clock = () => MORNING) {
     upgradeLink: (u) => `https://camberstack.io/upgrade?t=${u}.sig`,
     agencyLink: (u) => `https://camberstack.io/agency?t=${u}.sig`,
     fetch: (async (_url: string, init: RequestInit) => { sent.push(JSON.parse(String(init.body))); return new Response("{}", { status: 200 }); }) as any,
+    ...extra,
   });
   const user = (id: string, email: string, ageDays: number, extra = "") =>
     db.prepare(`INSERT INTO users (id, google_sub, email, enc_refresh, created_at${extra ? ", plan" : ""}) VALUES (?, ?, ?, 'x', ?${extra ? ", ?" : ""})`)
@@ -264,6 +265,20 @@ describe("lifecycle emails", () => {
     // Once per user, even after another refusal.
     refused("pro", 0.3, "Pro", 5);
     expect(await lc.run()).toBe(0);
+  });
+
+  it("offers Agency 75 to a paying Agency user refused another account, once Agency 75 is sold", async () => {
+    const { db, lc, sent, user, call } = setup(undefined, { agency75Link: (u) => `https://camberstack.io/agency75?t=${u}.sig` });
+    user("ag", "ag@example.com", 20, "agency"); call("ag", "account_overview");
+    db.prepare("UPDATE users SET stripe_sub = 'sub_ag' WHERE id = 'ag'").run();
+    db.prepare("INSERT INTO tool_calls (at, user_id, tool, ok, error, ms, bytes) VALUES (?, 'ag', 'switch_account', 1, ?, 10, 10)")
+      .run(now() - 0.3 * DAY, "Plan limit: Camberstack has been used on 25 Google Ads accounts in the last 30 days; Agency covers 25 at a time "
+        + "(active: 1112223333), with no switching between them. Another opens on 2026-12-06, if 2250112931 isn't used again before then.");
+    expect(await lc.run()).toBe(1);
+    expect(sent[0].text).toContain("Your Agency plan covers 25 accounts at a time");
+    expect(sent[0].text).toContain("Agency 75 covers up to 75, for $99/month");
+    expect(sent[0].text).toContain("https://camberstack.io/agency75?t=ag.sig");
+    expect(sent[0].html).toContain("Switch to Agency 75");
   });
 
   it("sends nothing for an old switch notice (the switch is gone), and a switch_wanted already sent still counts as the upgrade email", async () => {

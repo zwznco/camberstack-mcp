@@ -9,7 +9,7 @@ import type { DB } from "./db.js";
 import { now } from "./db.js";
 import { sendMail } from "./lifecycle.js";
 import { esc } from "./pages.js";
-import { AGENCY_PRICE_LABEL, PLUS_PRICE_LABEL, PRO_PRICE_LABEL, planLabel, type Plan } from "./plans.js";
+import { planLabel, planPrice, type Plan } from "./plans.js";
 
 export interface PaidAlertDeps {
   db: DB;
@@ -21,7 +21,7 @@ export interface PaidAlertDeps {
   fetch?: typeof fetch;
 }
 
-const price = (p: Plan) => (p === "agency" ? AGENCY_PRICE_LABEL : p === "plus" ? PLUS_PRICE_LABEL : PRO_PRICE_LABEL);
+const price = (p: Plan) => planPrice(p);
 
 export function renderPaid(d: Pick<PaidAlertDeps, "db" | "adminUrl">, userId: string, plan: Plan, t = now()) {
   const u = d.db.prepare("SELECT email, created_at FROM users WHERE id = ?").get(userId) as { email: string; created_at: number } | undefined;

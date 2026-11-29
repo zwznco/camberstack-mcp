@@ -15,7 +15,7 @@ import { DEMO_CID } from "./demo.js";
 import { GA_TARGET } from "./ga4-changes.js";
 import { SC_TARGET } from "./search-console-changes.js";
 import { GTM_TARGET } from "./gtm-changes.js";
-import { ACCOUNT_WINDOW_DAYS, AGENCY_ACCOUNTS, AGENCY_PRICE_LABEL, PLUS_PRICE_LABEL, PRO_ACCOUNTS, PRO_PRICE_LABEL, FREE_TOOLS, freeChanges, planLabel } from "./plans.js";
+import { ACCOUNT_WINDOW_DAYS, AGENCY_ACCOUNTS, AGENCY_PRICE_LABEL, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, PLUS_PRICE_LABEL, PRO_ACCOUNTS, PRO_PRICE_LABEL, FREE_TOOLS, freeChanges, planLabel } from "./plans.js";
 
 interface AccountDeps {
   db: DB;
@@ -31,6 +31,7 @@ interface AccountDeps {
 const UPGRADE_NEXT = new Map([
   ["upgrade", { url: "/account?upgrade=1", plan: "Pro" }],
   ["agency", { url: "/account?upgrade=agency", plan: "Agency" }],
+  ["agency75", { url: "/account?upgrade=agency75", plan: "Agency 75" }],
   ["plus", { url: "/account?upgrade=plus", plan: "Plus" }],
 ]);
 
@@ -161,14 +162,16 @@ Your AI app can no longer use Camberstack until you connect again.</p>
   app.get("/account", (req, res) => {
     const me = signedIn(req);
     const u = me?.u, by = me?.by ?? null;
-    // "Upgrade to Pro" on the pricing section lands on /account?upgrade=1 (Agency: ?upgrade=agency, Plus: ?upgrade=plus). Signed in: a free user goes
+    // "Upgrade to Pro" on the pricing section lands on /account?upgrade=1 (Agency: ?upgrade=agency, Agency 75: ?upgrade=agency75, Plus: ?upgrade=plus). Signed in: a free user goes
     // straight to Stripe Checkout. Signed out: the sign-in link carries the intent through Google (in
     // the sign-in's own state, so an abandoned click can't hijack a later, ordinary sign-in).
-    const agency = req.query.upgrade === "agency", plus = req.query.upgrade === "plus", wantsUpgrade = req.query.upgrade === "1" || agency || plus;
-    const wantName = agency ? "Agency" : plus ? "Plus" : "Pro";
+    const agency75 = req.query.upgrade === "agency75", agency = req.query.upgrade === "agency", plus = req.query.upgrade === "plus";
+    const wantsUpgrade = req.query.upgrade === "1" || agency || agency75 || plus;
+    const wantName = agency75 ? "Agency 75" : agency ? "Agency" : plus ? "Plus" : "Pro";
     if (u && wantsUpgrade && !by) {
       const p = d.session(u.id).plan();
-      const to = agency ? ("agency_upgrade_url" in p ? p.agency_upgrade_url : null) : plus ? ("plus_upgrade_url" in p ? p.plus_upgrade_url : null)
+      const to = agency75 ? ("agency75_upgrade_url" in p ? p.agency75_upgrade_url : null)
+        : agency ? ("agency_upgrade_url" in p ? p.agency_upgrade_url : null) : plus ? ("plus_upgrade_url" in p ? p.plus_upgrade_url : null)
         : ("upgrade_url" in p ? p.upgrade_url : "pro_upgrade_url" in p ? p.pro_upgrade_url : null);
       if (to) { res.redirect(303, to); return; }
     }
@@ -176,7 +179,7 @@ Your AI app can no longer use Camberstack until you connect again.</p>
       res.type("html").send(shell("Your account", `<div class="signin"><div class="card">
 <h1 style="font-size:26px;margin:0">Your Camberstack account</h1>
 <p class="muted">${wantsUpgrade ? `Sign in to upgrade to ${wantName}. You'll go straight to checkout.` : "See your plan, every change Camberstack made to your Google Ads, and manage billing or disconnect."}</p>
-<a class="btn" href="/account/login${wantsUpgrade ? `?next=${agency ? "agency" : plus ? "plus" : "upgrade"}` : ""}">Sign in with Google</a>
+<a class="btn" href="/account/login${wantsUpgrade ? `?next=${agency75 ? "agency75" : agency ? "agency" : plus ? "plus" : "upgrade"}` : ""}">Sign in with Google</a>
 <p class="muted" style="font-size:14px">Use the Google account you connected to your AI app. We only ask for your email address here.</p>
 <p class="muted" style="font-size:14px">New to Camberstack? <a href="/#setup">Connect it to your AI app first</a>: that creates your account.</p>
 </div></div>`));
@@ -204,18 +207,20 @@ Your AI app can no longer use Camberstack until you connect again.</p>
 <p class="muted">${plan.plan === "plus" ? "Unlimited applied changes. " : ""}${plan.accounts_in_use.length} of ${plan.accounts_included} Google Ads account${plan.accounts_included === 1 ? "" : "s"} in use (last ${ACCOUNT_WINDOW_DAYS} days).${"complimentary" in plan ? " No subscription on this account, so nothing to manage or cancel." : ""}</p>
 ${!by && "manage_billing" in plan && plan.manage_billing ? `<a class="btn" href="${esc(plan.manage_billing)}">Manage billing</a>` : ""}
 ${!by && "pro_upgrade_url" in plan && plan.pro_upgrade_url ? `<a class="btn" href="${esc(plan.pro_upgrade_url)}">Switch to Pro · ${PRO_PRICE_LABEL}</a>` : ""}
-${!by && "agency_upgrade_url" in plan && plan.agency_upgrade_url ? `<a class="btn" href="${esc(plan.agency_upgrade_url)}">Switch to Agency · ${AGENCY_PRICE_LABEL}</a>` : ""}</div>`
+${!by && "agency_upgrade_url" in plan && plan.agency_upgrade_url ? `<a class="btn" href="${esc(plan.agency_upgrade_url)}">Switch to Agency · ${AGENCY_PRICE_LABEL}</a>` : ""}
+${!by && "agency75_upgrade_url" in plan && plan.agency75_upgrade_url ? `<a class="btn" href="${esc(plan.agency75_upgrade_url)}">Switch to Agency 75 · ${AGENCY75_PRICE_LABEL}</a>` : ""}</div>`
       : (() => {
         const used = plan.accounts_in_use;
         return `<div class="card"><p class="label">Plan</p><p class="big">Free</p>
 <p class="muted">${FREE_TOOLS[0]!.toUpperCase() + FREE_TOOLS.slice(1)}, with ${freeChanges()}, on ${plan.accounts_included} Google Ads account.
 ${"changes_included" in plan && plan.changes_included ? `Changes applied (last ${ACCOUNT_WINDOW_DAYS} days): <strong style="color:var(--fg)">${plan.changes_applied} of ${plan.changes_included}</strong>.` : ""}
 ${used.length ? `Google Ads accounts in use (last ${ACCOUNT_WINDOW_DAYS} days): <strong style="color:var(--fg)">${used.map((c) => esc(fmtCid(c))).join(", ")}</strong>.` : "Not used on a Google Ads account yet."}
-${"plus_upgrade_url" in plan && plan.plus_upgrade_url ? `Plus has unlimited changes on 1 account; ` : ""}Pro covers up to ${PRO_ACCOUNTS}${"agency_upgrade_url" in plan && plan.agency_upgrade_url ? `, Agency up to ${AGENCY_ACCOUNTS}` : ""}.</p>
+${"plus_upgrade_url" in plan && plan.plus_upgrade_url ? `Plus has unlimited changes on 1 account; ` : ""}Pro covers up to ${PRO_ACCOUNTS}${"agency_upgrade_url" in plan && plan.agency_upgrade_url ? `, Agency up to ${AGENCY_ACCOUNTS}` : ""}${"agency75_upgrade_url" in plan && plan.agency75_upgrade_url ? `, Agency 75 up to ${AGENCY75_ACCOUNTS}` : ""}.</p>
 <p class="muted">Another Google Ads account opens on Free once the one in use has gone ${ACCOUNT_WINDOW_DAYS} days unused.</p>
 ${!by && "plus_upgrade_url" in plan && plan.plus_upgrade_url ? `<a class="btn" href="${esc(plan.plus_upgrade_url)}">Plus · ${PLUS_PRICE_LABEL}</a>` : ""}
 ${!by && "upgrade_url" in plan && plan.upgrade_url ? `<a class="btn" href="${esc(plan.upgrade_url)}">Upgrade to Pro · ${PRO_PRICE_LABEL}</a>` : ""}
-${!by && "agency_upgrade_url" in plan && plan.agency_upgrade_url ? `<a class="btn" href="${esc(plan.agency_upgrade_url)}">Agency · ${AGENCY_PRICE_LABEL}</a>` : ""}</div>`;
+${!by && "agency_upgrade_url" in plan && plan.agency_upgrade_url ? `<a class="btn" href="${esc(plan.agency_upgrade_url)}">Agency · ${AGENCY_PRICE_LABEL}</a>` : ""}
+${!by && "agency75_upgrade_url" in plan && plan.agency75_upgrade_url ? `<a class="btn" href="${esc(plan.agency75_upgrade_url)}">Agency 75 · ${AGENCY75_PRICE_LABEL}</a>` : ""}</div>`;
       })();
 
     const connCard = `<div class="card"><p class="label">Connection</p>
