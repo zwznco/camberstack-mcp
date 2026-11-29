@@ -1667,7 +1667,8 @@ export async function resolveChange(
       const c = a.conversionAction;
       // This used to stop at "Google won't change them through the API", with nothing to do next, and the model dropped the
       // user's request (prod #55298, 2026-11-29). Name where the user can change it, as set_conversion_counting does.
-      if (ANALYTICS_IMPORT.test(String(c.type))) throw new Error(`Conversion action "${c.name}" is imported (${c.type}), so Camberstack can't change its value, `
+      // PROBE_IMPORT_SETTINGS=1 (dev compose only, temporary): skip this so a propose dry-runs the change with Google and shows whether Google refuses it.
+      if (ANALYTICS_IMPORT.test(String(c.type)) && process.env.PROBE_IMPORT_SETTINGS !== "1") throw new Error(`Conversion action "${c.name}" is imported (${c.type}), so Camberstack can't change its value, `
         + `conversion window or attribution. Tell the user where to: in Google Ads, Goals → Conversions → Summary → "${c.name}" → Edit settings `
         + `(Google shows which of them an imported action allows). ${String(c.type).startsWith("GOOGLE_ANALYTICS_4") ? "Its counting is GA4's: propose the Google Analytics change set_key_event_counting. " : ""}`
         + "Or use a different conversion action. Nothing was proposed.");
