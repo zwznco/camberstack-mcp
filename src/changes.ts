@@ -1665,7 +1665,12 @@ export async function resolveChange(
       const a = await one(`SELECT conversion_action.name, conversion_action.type, conversion_action.value_settings.default_value, conversion_action.click_through_lookback_window_days,
           conversion_action.attribution_model_settings.attribution_model, conversion_action.phone_call_duration_seconds FROM conversion_action WHERE conversion_action.id = ${change.conversion_action_id}`, `Conversion action ${change.conversion_action_id} not found`);
       const c = a.conversionAction;
-      if (ANALYTICS_IMPORT.test(String(c.type))) throw new Error(`Conversion action "${c.name}" is imported (${c.type}), so its settings come from there, and Google won't change them through the API.`);
+      // This used to stop at "Google won't change them through the API", with nothing to do next, and the model dropped the
+      // user's request (prod #55298, 2026-11-29). Name where the user can change it, as set_conversion_counting does.
+      if (ANALYTICS_IMPORT.test(String(c.type))) throw new Error(`Conversion action "${c.name}" is imported (${c.type}), so Camberstack can't change its value, `
+        + `conversion window or attribution. Tell the user where to: in Google Ads, Goals → Conversions → Summary → "${c.name}" → Edit settings `
+        + `(Google shows which of them an imported action allows). ${String(c.type).startsWith("GOOGLE_ANALYTICS_4") ? "Its counting is GA4's: propose the Google Analytics change set_key_event_counting. " : ""}`
+        + "Or use a different conversion action. Nothing was proposed.");
       const MODEL = { LAST_CLICK: "GOOGLE_ADS_LAST_CLICK", DATA_DRIVEN: "GOOGLE_SEARCH_ATTRIBUTION_DATA_DRIVEN" } as const;
       const model = c.attributionModelSettings?.attributionModel;
       const fields: Record<string, unknown> = {}, mask: string[] = [], said: string[] = [];
