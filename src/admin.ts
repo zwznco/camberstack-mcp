@@ -157,12 +157,12 @@ const ago = (t: number | null) => {
   return s < 60 ? "just now" : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : `${Math.floor(s / 86400)}d ago`;
 };
 const date = (t: number) => new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ");
-/** A subscription's period end: "Dec 14 · in 15d", or "ends Dec 14" when it's cancelled at period end. */
+/** A subscription's period end: "Dec 14 · in 15d", in red when it's cancelled at period end. */
 const renews = (t: number | null, cancelling: boolean) => {
   if (!t) return `<span class="dim">—</span>`;
   const d = new Date(t * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }), days = Math.ceil((t - now()) / 86400);
   const rel = days > 0 ? `in ${days}d` : "due";
-  return cancelling ? `<span class="bad" title="${date(t)} UTC">ends ${d}</span> <span class="dim">${rel}</span>`
+  return cancelling ? `<span class="bad" title="${date(t)} UTC · cancelling">${d}</span> <span class="dim">${rel}</span>`
     : `<span title="${date(t)} UTC">${d}</span> <span class="dim">${rel}</span>`;
 };
 /** Relative time, with the exact UTC time on hover. */
