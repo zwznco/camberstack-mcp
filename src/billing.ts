@@ -104,6 +104,20 @@ export class Billing {
     return this.d.db.prepare("SELECT * FROM users WHERE id = ?").get(id) as UserRow | undefined;
   }
 
+  /**
+   * When the subscription's current period ends (it renews then, or ends if cancelled at period end). Stripe API versions from
+   * 2025-03 moved current_period_end onto each item; older ones keep it on the subscription, so read either.
+   */
+  private period(sub: any): { end: number | null; cancel: number } {
+    const end = sub?.current_period_end ?? sub?.items?.data?.[0]?.current_period_end;
+    return { end: typeof end === "number" ? end : null, cancel: sub?.cancel_at_period_end || sub?.cancel_at ? 1 : 0 };
+  }
+
+  private savePeriod(userId: string, sub: any): void {
+    const p = this.period(sub);
+    this.d.db.prepare("UPDATE users SET sub_period_end = ?, sub_cancel_at_end = ? WHERE id = ?").run(p.end, p.cancel, userId);
+  }
+
   /** Apply a completed Checkout Session, on the plan its live subscription pays for. Idempotent; returns the user it upgraded. */
   private settle(session: any, sub: any): string | null {
     if (session?.status !== "complete" || session?.metadata?.app !== APP || !session.client_reference_id) return null;
@@ -115,6 +129,7 @@ export class Billing {
       this.track(session.client_reference_id, "paid", String(session.subscription));
       try { this.d.onPaid?.(session.client_reference_id, this.planOf(sub), String(session.subscription)); } catch { /* reporting must not break a payment */ }
     }
+    if (r.changes) this.savePeriod(session.client_reference_id, sub);
     return r.changes ? session.client_reference_id : null;
   }
 
@@ -171,6 +186,7 @@ export class Billing {
       if (plan !== p.plan && plan !== "free") this.track(p.id, "switch", `${p.plan}>${plan}`);
       if (plan !== p.plan) this.d.db.prepare(`UPDATE users SET plan = ?${plan === "free" ? ", paid_ended_at = ?" : ""} WHERE id = ?`)
         .run(...(plan === "free" ? [plan, now(), p.id] : [plan, p.id]));
+      if (plan !== "free") this.savePeriod(p.id, sub);
     }
   }
 

@@ -157,6 +157,14 @@ const ago = (t: number | null) => {
   return s < 60 ? "just now" : s < 3600 ? `${Math.floor(s / 60)}m ago` : s < 86400 ? `${Math.floor(s / 3600)}h ago` : `${Math.floor(s / 86400)}d ago`;
 };
 const date = (t: number) => new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ");
+/** A subscription's period end: "Dec 14 · in 15d", or "ends Dec 14" when it's cancelled at period end. */
+const renews = (t: number | null, cancelling: boolean) => {
+  if (!t) return `<span class="dim">—</span>`;
+  const d = new Date(t * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" }), days = Math.ceil((t - now()) / 86400);
+  const rel = days > 0 ? `in ${days}d` : "due";
+  return cancelling ? `<span class="bad" title="${date(t)} UTC">ends ${d}</span> <span class="dim">${rel}</span>`
+    : `<span title="${date(t)} UTC">${d}</span> <span class="dim">${rel}</span>`;
+};
 /** Relative time, with the exact UTC time on hover. */
 const when = (t: number | null) => (t ? `<span title="${date(t)} UTC">${ago(t)}</span>` : `<span class="dim">—</span>`);
 const num = (n: number | null | undefined) => `<span class="n">${(n ?? 0).toLocaleString("en-US")}</span>`;
@@ -556,15 +564,18 @@ ${card("Each error", table(["error", "user", "tool", "account", "when"], r.recen
 function revenuePage(v: View): string {
   const r = v.report;
   // Complimentary plans (paid plan, no live subscription) are left out: this tab is revenue.
-  const pros = r.users.filter((u) => u.plan !== "free" && u.paying);
+  // Soonest renewal first; one not read from Stripe yet (before the first sweep) last.
+  const pros = r.users.filter((u) => u.plan !== "free" && u.paying)
+    .sort((a, b) => (a.sub_period_end ?? Infinity) - (b.sub_period_end ?? Infinity));
   const paying = r.paying;
   return `<div class="stats">
 ${stat("Paying", num(paying))}
 ${stat("MRR", `$${mrr(r)}`, byPlan(r) || "no paid plans")}
 ${stat("Cancelled", bad(r.cancelled.n), `${num(r.cancelled.in_window)} ${lastW(v.days)}`)}
 </div>
-${card("Paying", table(["user", "plan", "signed up", "last seen", ["calls", "r"]], pros.map((u) => [userLink(v, u.id, u.email), planBadge(u.plan, u.paying),
-    when(u.created_at), when(u.last_seen_at), num(u.calls)]), "No paying users yet."))}
+${card("Paying", table(["user", "plan", "renews", "signed up", "last seen", ["calls", "r"]], pros.map((u) => [userLink(v, u.id, u.email), planBadge(u.plan, u.paying),
+    renews(u.sub_period_end, Boolean(u.sub_cancel_at_end)), when(u.created_at), when(u.last_seen_at), num(u.calls)]), "No paying users yet."),
+    "<small>renewal as of the last hourly Stripe check</small>")}
 <p class="dim">Usage comes from our own database; page visits are in Matomo (site 7).</p>`;
 }
 

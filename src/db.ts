@@ -297,6 +297,9 @@ export function openDb(dataDir: string): DB {
   if (!cols.has("plan_reset_at")) db.exec("ALTER TABLE users ADD COLUMN plan_reset_at INTEGER");
   // When their paid plan last ended (billing.ts sweep): the change cap counts from then (session.ts capCounted). NULL = never.
   if (!cols.has("paid_ended_at")) db.exec("ALTER TABLE users ADD COLUMN paid_ended_at INTEGER");
+  // Their subscription's current period end, and whether it's set to cancel then, as of the last Stripe read (billing.ts
+  // settle + hourly sweep, 2026-11-29): the admin Revenue tab's renewal date. NULL = not read since this was added.
+  for (const c of ["sub_period_end", "sub_cancel_at_end"]) if (!cols.has(c)) db.exec(`ALTER TABLE users ADD COLUMN ${c} INTEGER`);
   // Where their first connection came from, from a ?ref= link (adconversions.ts REF_COOKIE, 2026-11-24). NULL = no ref.
   if (!cols.has("signup_ref")) db.exec("ALTER TABLE users ADD COLUMN signup_ref TEXT");
   // What their Google login can reach, as of its last fresh account list (session.ts accounts(), 2026-10-22): ad accounts

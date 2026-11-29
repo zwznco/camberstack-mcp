@@ -8,7 +8,7 @@ const PRO = "price_pro", AGENCY = "price_agency";
 
 /** A fake Stripe: checkout sessions and subscriptions, each subscription on one price. */
 function fakeStripe() {
-  const subs = new Map<string, { status: string; price: string }>();
+  const subs = new Map<string, { status: string; price: string; end?: number; cancel?: boolean; onItem?: boolean }>();
   const sessions = new Map<string, any>();
   const created: Record<string, string>[] = [];
   const f = (async (u: string, init?: RequestInit) => {
@@ -23,7 +23,8 @@ function fakeStripe() {
     if (path === "checkout/sessions") return json({ data: [...sessions.values()] });
     if (path.startsWith("subscriptions/")) {
       const s = subs.get(path.split("/")[1]!);
-      return s ? json({ status: s.status, items: { data: [{ price: { id: s.price } }] } }) : json({ error: { message: "No such subscription" } }, 404);
+      return s ? json({ status: s.status, cancel_at_period_end: Boolean(s.cancel), ...(s.onItem ? {} : { current_period_end: s.end }),
+        items: { data: [{ price: { id: s.price }, ...(s.onItem ? { current_period_end: s.end } : {}) }] } }) : json({ error: { message: "No such subscription" } }, 404);
     }
     if (path === "billing_portal/configurations") return json({ data: [{ id: "bpc_1", is_default: true }] });
     if (path === "billing_portal/sessions") return json({ url: "https://billing.stripe.test/portal" });
@@ -129,6 +130,20 @@ describe("Agency plan billing", () => {
     const t = new URL(billing.plansLink("f")).searchParams.get("t");
     expect(billing.verify("plans", t)).toBe("f");
     expect(billing.verify("upgrade", t)).toBeNull();
+  });
+
+  it("records when each subscription renews, and whether it's set to end then, from either Stripe API shape", async () => {
+    const period = (id: string) => db.prepare("SELECT sub_period_end e, sub_cancel_at_end c FROM users WHERE id = ?").get(id);
+    stripe.subs.set("sub_r", { status: "active", price: PRO, end: 1_800_000_000 });
+    stripe.sessions.set("cs_r", { id: "cs_r", status: "complete", metadata: { app: "camberstack-mcp" }, client_reference_id: "r", customer: "cus_r", subscription: "sub_r" });
+    user("r");
+    await visit(`${base}/upgraded?session_id=cs_r`);
+    expect(period("r")).toEqual({ e: 1_800_000_000, c: 0 });
+    // Newer API versions put the period on the item; cancelling in the portal keeps the plan until then.
+    stripe.subs.set("sub_r", { status: "active", price: PRO, end: 1_802_592_000, cancel: true, onItem: true });
+    await billing.sweep();
+    expect(period("r")).toEqual({ e: 1_802_592_000, c: 1 });
+    expect(plan("r")).toBe("pro");
   });
 
   it("follows a switch between Pro and Agency made in the billing portal, and drops either when it ends", async () => {
