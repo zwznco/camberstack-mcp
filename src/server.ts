@@ -25,6 +25,7 @@ import { Lifecycle, RUN_EVERY, lifecycleSigningKey } from "./lifecycle.js";
 import { retain } from "./retention.js";
 import { Announcements } from "./announce.js";
 import { Survey } from "./survey.js";
+import { CancelSurvey } from "./cancel-survey.js";
 import { CHANGELOG } from "./changelog.js";
 import { aboutPage, changelogPage, docsPage, errorPage, infoPage, surveyPage, homePage, chatgptGuidePage, chatgptGuidePagePt, chatgptGuidePageEs, claudeGuidePage, geminiGuidePage, adsMcpServersPage, llmsTxt, merchantCenterPage, analyticsPage, tagManagerPage, plansPage, privacyPage, robotsTxt, searchConsolePage, SITEMAP_PATHS, sitemapXml, termsPage, toolsPage } from "./pages.js";
 import { setChangeCap } from "./plans.js";
@@ -33,7 +34,7 @@ import { readCookie } from "./http.js";
 import { initErrorReporting, reportError } from "./sentry.js";
 import { teeToFile } from "./logfile.js";
 import { ErrorAlerts, stuckNow, UNSUPPORTED_PREFIX } from "./alerts.js";
-import { notifyPaid } from "./paid-alert.js";
+import { notifyCancelled, notifyPaid } from "./paid-alert.js";
 import { PageSpeedClient } from "./pagespeed.js";
 const DRAIN_FILE = "/tmp/drain";
 
@@ -74,18 +75,25 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
   app.disable("x-powered-by");
   const adConversions = new AdConversions(db, cfg.conversions, cfg.baseUrl.startsWith("https://"), overrides.adsConversionFetch);
   const internalEmails = new Set([...cfg.adminEmails, ...cfg.proEmails]);
+  const operator = cfg.feedbackTo ?? cfg.mail?.replyTo ?? "adam@camberstack.io";
+  const alertDeps = { db, internalEmails, mail: cfg.mail, adminUrl: cfg.adminUrl, fetch: overrides.mailFetch, to: cfg.alertTo ?? operator };
   const billing = new Billing({ db, baseUrl: cfg.baseUrl, stripe: cfg.stripe, fetch: overrides.stripeFetch, onPaid: (id, plan, subId) => {
     adConversions.paid(id, plan);
-    void notifyPaid({ db, internalEmails, mail: cfg.mail, adminUrl: cfg.adminUrl, fetch: overrides.mailFetch,
-      to: cfg.alertTo ?? cfg.feedbackTo ?? cfg.mail?.replyTo ?? "adam@camberstack.io" }, id, plan, subId);
+    void notifyPaid(alertDeps, id, plan, subId);
   },
+    onCancel: (id, plan, endsAt) => { void notifyCancelled(alertDeps, id, plan, endsAt); },
     signingKey: deriveKey(cfg.encryptionKey, "billing-links") });
+  // Same key as unsubscribe links (a different message is signed). A note from its page is feedback like any other.
+  const cancelSurvey = new CancelSurvey({ db, baseUrl: cfg.baseUrl, signingKey: lifecycleSigningKey(cfg.encryptionKey),
+    submit: (email, message) => submitFeedback({ db, mailFetch: overrides.mailFetch, operator,
+      mail: cfg.mail && { apiKey: cfg.mail.apiKey, from: cfg.mail.from, replyTo: cfg.mail.replyTo } }, email, "other", message, "cancellation email") });
   const lifecycle = new Lifecycle({
     db, baseUrl: cfg.baseUrl, mail: cfg.mail, fetch: overrides.mailFetch, internalEmails,
     signingKey: lifecycleSigningKey(cfg.encryptionKey),
     upgradeLink: (userId) => billing.link("upgrade", userId, "email"),
     agencyLink: (userId) => billing.link("agency", userId, "email"),
     plusLink: (userId) => billing.link("plus", userId, "email"),
+    cancelLinks: (userId) => cancelSurvey.links(userId),
   });
   // Same key as unsubscribe links (a different message is signed), so no new secret.
   const survey = new Survey({ db, baseUrl: cfg.baseUrl, signingKey: lifecycleSigningKey(cfg.encryptionKey) });
@@ -420,6 +428,7 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
   grants.mount(app, info);
   lifecycle.mount(app, info);
   survey.mount(app, (lang, title, body) => surveyPage(cfg.baseUrl, lang, title, body));
+  cancelSurvey.mount(app, (title, body) => surveyPage(cfg.baseUrl, "en", title, body));
 
   // Page-view beacon (analytics.ts): only browsers that run JS are counted, which keeps bots out.
   const beaconJs = BEACON_JS + (cfg.ga4MeasurementId ? gtagJs(cfg.ga4MeasurementId) : "");

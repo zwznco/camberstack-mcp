@@ -81,6 +81,8 @@ export interface LifecycleDeps {
   agencyLink?: (userId: string) => string | null;
   /** The upgrade link for Plus (billing.ts link "plus"); null or unset when Plus isn't sold. change_limit pitches it. */
   plusLink?: (userId: string) => string | null;
+  /** One-click reasons for cancel_feedback (cancel-survey.ts); unset = that email isn't sent. */
+  cancelLinks?: (userId: string) => { label: string; url: string }[];
   fetch?: typeof fetch;
   /** Tests pin the time of day. */
   clock?: () => Date;
@@ -114,7 +116,7 @@ function localHour(at: Date, tz: string | null | undefined): number {
   const fmt = (zone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", hourCycle: "h23" }).format(at));
   try { return fmt(tz || FALLBACK_TZ); } catch { return fmt(FALLBACK_TZ); }
 }
-type Kind = "first_steps" | "limit_reached" | "paid_limit" | "change_limit" | "check_in" | "welcome" | "pro_welcome" | `plan_switch:${string}`;
+type Kind = "first_steps" | "limit_reached" | "paid_limit" | "change_limit" | "check_in" | "welcome" | "pro_welcome" | "cancel_feedback" | `plan_switch:${string}`;
 /** welcome shipped at this time (2026-10-14); everyone who signed up before it never gets one. */
 const WELCOME_SINCE = 1792001873;
 /** A welcome that hasn't gone out a day after signup (mail down that long) is dropped, not sent late. */
@@ -300,7 +302,16 @@ export class Lifecycle {
       ORDER BY e.at DESC`)
       .all(now() - DAY) as { id: string; email: string; plan: string; src: string }[])
       .filter((u) => !this.d.internalEmails.has(u.email.toLowerCase()));
+    // cancel_feedback: set to cancel within the last day (the sweep stamped it) and not turned back on. Once per user, ever:
+    // asking a second time after a resubscribe reads as nagging.
+    const cancelling = this.d.cancelLinks ? (this.d.db.prepare(`SELECT u.id, u.email, u.plan, u.sub_period_end FROM users u
+      WHERE ${payingSql("u.")} AND u.sub_cancel_at_end = 1 AND u.sub_cancel_seen_at >= ? AND u.email_opt_out = 0
+        AND NOT EXISTS (SELECT 1 FROM email_log e WHERE e.user_id = u.id AND e.kind = 'cancel_feedback')`)
+      .all(now() - DAY) as { id: string; email: string; plan: string; sub_period_end: number | null }[])
+      .filter((u) => !this.d.internalEmails.has(u.email.toLowerCase())) : [];
     return await this.deliver(fresh.map((u) => ({ ...u, kind: "welcome" as const, days: 0 })), () => welcome(this.d.baseUrl))
+      + await this.deliver(cancelling.map((u) => ({ ...u, kind: "cancel_feedback" as const, days: 0 })),
+        (u) => cancelFeedback(this.d.baseUrl, u.plan, u.sub_period_end, this.d.cancelLinks!(u.id)))
       + await this.deliver(pros.map((u) => ({ ...u, kind: "pro_welcome" as const, days: 0 })), (u) => proWelcome(this.d.baseUrl, u.plan))
       + await this.deliver(switched.map((u) => ({ ...u, kind: `plan_switch:${u.plan}` as const, days: 0 })),
         (u) => planSwitch(this.d.baseUrl, u.src.split(">")[0]!, u.plan));
@@ -643,6 +654,36 @@ function proWelcome(base: string, plan: string) {
     adds: `${changeCap() ? "unlimited applied changes, on " : ""}up to ${accounts} Google Ads accounts instead of 1. To use another one, ask in Claude or ChatGPT, e.g. "${ask}", then name the one you want.`,
     addsHtml: `${changeCap() ? "unlimited applied changes, on " : ""}up to ${accounts} Google Ads accounts instead of 1. To use another one, ask in Claude or ChatGPT, e.g. <em>“${ask}”</em>, then name the one you want.`,
     billing: `${billing} your account page`, billingHtml: `${billing} <a href="${base}/account">your account page</a>.` });
+}
+
+/**
+ * cancel_feedback (cancel-survey.ts): they set their plan to cancel. One question, what it was missing, answered by replying
+ * or by one click. Says when the plan ends and how to undo it; no discount, no pitch.
+ */
+export function cancelFeedback(base: string, plan: string, endsAt: number | null, links: { label: string; url: string }[]) {
+  const name = planLabel(plan);
+  const until = endsAt ? ` It stays active until ${new Date(endsAt * 1000).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: "UTC" })}, and you won't be charged again.` : "";
+  const ask = "Could you tell me what Camberstack was missing, or what made you cancel? Just reply to this email. I read every one, and the answers decide what I build next.";
+  return {
+    subject: "What was Camberstack missing?",
+    text: `Hi,
+
+I saw you cancelled Camberstack ${name}.${until}
+
+${ask}
+
+Or pick the closest one:
+${links.map((l) => `- ${l.label}: ${l.url}`).join("\n")}
+
+Changed your mind? You can turn renewal back on from your account page:
+${base}/account
+
+Adam
+Camberstack`,
+    html: wrap(p("Hi,") + p(`I saw you cancelled Camberstack ${name}.${until}`) + p(ask) + p("Or pick the closest one:")
+      + `<ul style="margin:0 0 14px;padding-left:20px">${links.map((l) => `<li style="margin:0 0 6px"><a href="${l.url}">${l.label}</a></li>`).join("")}</ul>`
+      + p(`Changed your mind? You can turn renewal back on from <a href="${base}/account">your account page</a>.`) + p("Adam<br>Camberstack")),
+  };
 }
 
 /**

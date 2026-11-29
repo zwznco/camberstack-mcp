@@ -6,6 +6,7 @@
 import { notesFunnel } from "./result-notes.js";
 import { checksReport, previewsReport } from "./checks.js";
 import { newToolsReport } from "./new-tools.js";
+import { cancelReasons } from "./cancel-survey.js";
 import type { DB, Q } from "./db.js";
 import { DEMO_CID } from "./demo.js";
 import { GA_TARGET } from "./ga4-changes.js";
@@ -146,6 +147,8 @@ export function buildReport(db: DB, o: ReportOptions) {
   });
 
   return {
+    /** Why subscribers cancelled: each user's latest one-click reason from cancel_feedback (cancel-survey.ts). */
+    cancelReasons: cancelReasons(db, o.exclude),
     days: o.days,
     excluded: ex.length,
     funnel: { window: stage(since), all: stage(0) },

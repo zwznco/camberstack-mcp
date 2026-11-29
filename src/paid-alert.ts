@@ -46,6 +46,26 @@ ${link ? `<p><a href="${esc(link)}">Open in admin</a></p>` : ""}`;
   return { subject, text, html, email };
 }
 
+/** A subscriber set their plan to cancel at period end (billing.ts onCancel). Once per cancellation; never throws. */
+export async function notifyCancelled(d: PaidAlertDeps, userId: string, plan: Plan, endsAt: number | null): Promise<void> {
+  try {
+    const u = d.db.prepare("SELECT email, created_at FROM users WHERE id = ?").get(userId) as { email: string; created_at: number } | undefined;
+    const email = u?.email ?? userId;
+    if (d.internalEmails.has(email.toLowerCase())) return;
+    const ends = endsAt ? new Date(endsAt * 1000).toISOString().slice(0, 10) : "unknown";
+    const link = d.adminUrl ? `${d.adminUrl}/users/${encodeURIComponent(userId)}` : "";
+    const subject = `Cancelled ${planLabel(plan)}: ${email}`;
+    const text = [`${email} set Camberstack ${planLabel(plan)} to cancel. It stays active until ${ends}.`,
+      "They get the cancel_feedback email asking what it was missing; replies and notes come to you.", ...(link ? ["", link] : [])].join("\n");
+    const html = `<p><strong>${esc(email)}</strong> set Camberstack ${esc(planLabel(plan))} to cancel. It stays active until ${esc(ends)}.</p>
+<p style="color:#666">They get the cancel_feedback email asking what it was missing; replies and notes come to you.</p>${link ? `<p><a href="${esc(link)}">Open in admin</a></p>` : ""}`;
+    if (!d.mail) { console.log(`cancel alert (mail off): ${subject}`); return; }
+    await sendMail(d.mail.apiKey, { from: d.mail.from, to: [d.to], subject, text, html }, d.fetch, `cancel:${userId}:${endsAt ?? 0}`);
+  } catch (e) {
+    console.error(`cancel alert: ${(e as Error).message}`);
+  }
+}
+
 export async function notifyPaid(d: PaidAlertDeps, userId: string, plan: Plan, subId: string): Promise<void> {
   try {
     const m = renderPaid(d, userId, plan);

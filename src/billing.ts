@@ -33,6 +33,8 @@ export interface BillingDeps {
   fetch?: typeof fetch;
   /** Told once per new subscription (adconversions.ts reports it for a user who came from a ChatGPT ad; paid-alert.ts mails the operator). */
   onPaid?: (userId: string, plan: Plan, subId: string) => void;
+  /** Told once when a renewing subscription is set to cancel at period end (paid-alert.ts mails the operator). */
+  onCancel?: (userId: string, plan: Plan, endsAt: number | null) => void;
 }
 
 export class Billing {
@@ -109,13 +111,20 @@ export class Billing {
    * 2025-03 moved current_period_end onto each item; older ones keep it on the subscription, so read either.
    */
   private period(sub: any): { end: number | null; cancel: number } {
-    const end = sub?.current_period_end ?? sub?.items?.data?.[0]?.current_period_end;
+    const item = sub?.current_period_end ?? sub?.items?.data?.[0]?.current_period_end;
+    // A cancellation scheduled for a set date (cancel_at) ends it then, if that's sooner.
+    const end = typeof sub?.cancel_at === "number" && (typeof item !== "number" || sub.cancel_at < item) ? sub.cancel_at : item;
     return { end: typeof end === "number" ? end : null, cancel: sub?.cancel_at_period_end || sub?.cancel_at ? 1 : 0 };
   }
 
+  /** Records the period; a renewing subscription newly set to cancel stamps sub_cancel_seen_at and tells onCancel, once. */
   private savePeriod(userId: string, sub: any): void {
     const p = this.period(sub);
-    this.d.db.prepare("UPDATE users SET sub_period_end = ?, sub_cancel_at_end = ? WHERE id = ?").run(p.end, p.cancel, userId);
+    const was = this.d.db.prepare("SELECT plan, sub_cancel_at_end c FROM users WHERE id = ?").get(userId) as { plan: Plan; c: number | null } | undefined;
+    const newly = was?.c === 0 && p.cancel === 1;
+    this.d.db.prepare(`UPDATE users SET sub_period_end = ?, sub_cancel_at_end = ?${newly ? ", sub_cancel_seen_at = ?" : p.cancel ? "" : ", sub_cancel_seen_at = NULL"} WHERE id = ?`)
+      .run(...(newly ? [p.end, p.cancel, now(), userId] : [p.end, p.cancel, userId]));
+    if (newly) try { this.d.onCancel?.(userId, was!.plan, p.end); } catch { /* an alert must not break the sweep */ }
   }
 
   /** Apply a completed Checkout Session, on the plan its live subscription pays for. Idempotent; returns the user it upgraded. */

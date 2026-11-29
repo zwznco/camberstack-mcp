@@ -19,6 +19,7 @@ import { changeCap, changeCapFrom, planLabel } from "./plans.js";
 import { SERVER_VERSION } from "./tools.js";
 import { AUDIENCES, DAILY_LIMIT, PRESETS, render as renderAnnouncement, type Announcements, type Preset, type SendState } from "./announce.js";
 import { CHOICES, LANGS, SURVEY_ID, choiceLabel, langFor } from "./survey.js";
+import { CANCEL_REASONS, type CancelReason } from "./cancel-survey.js";
 
 export interface AdminDeps {
   db: DB;
@@ -576,6 +577,10 @@ ${stat("Cancelled", bad(r.cancelled.n), `${num(r.cancelled.in_window)} ${lastW(v
 ${card("Paying", table(["user", "plan", "renews", "signed up", "last seen", ["calls", "r"]], pros.map((u) => [userLink(v, u.id, u.email), planBadge(u.plan, u.paying),
     renews(u.sub_period_end, Boolean(u.sub_cancel_at_end)), when(u.created_at), when(u.last_seen_at), num(u.calls)]), "No paying users yet."),
     "<small>renewal as of the last hourly Stripe check</small>")}
+${card("Why they cancelled", table(["user", "reason", "note", "answered"], r.cancelReasons.map((c) => [userLink(v, c.id, c.email),
+    esc(CANCEL_REASONS[c.reason as CancelReason] ?? c.reason), `<span class="note">${c.note ? esc(c.note) : `<span class="dim">—</span>`}</span>`, when(c.at)]), "No answers yet.", "stack")
+    .replaceAll('<td><span class="note">', '<td class="wrap"><span class="note">'),
+    "<small>one click from the cancel_feedback email · email replies go to your inbox</small>")}
 <p class="dim">Usage comes from our own database; page visits are in Matomo (site 7).</p>`;
 }
 
