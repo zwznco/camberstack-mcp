@@ -7,6 +7,10 @@ export interface Release { version: string; date: string; summary: string; items
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.49.5", date: "2026-11-29",
+    summary: "Your AI can now change the default value and click window of a conversion imported from Google Analytics, with undo. Only its attribution stays locked, because Google doesn't allow changing it there.",
+  },
+  {
     version: "0.49.4", date: "2026-11-29",
     summary: "When your AI tries to change the value, conversion window or attribution of a conversion imported from Google Analytics, it's told where in Google Ads you can change it, instead of only that it can't.",
   },

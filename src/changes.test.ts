@@ -226,10 +226,13 @@ describe("schedules, devices, assets, AI Max, conversion settings", () => {
     await expect(resolveChange(ads, "1", null, { type: "set_ai_max", campaign_id: "10", text_automation: true })).rejects.toThrow("with AI Max on");
   });
 
-  it("set_conversion_settings refuses an import, and undoes only what it changed", async () => {
+  it("set_conversion_settings changes an import's value and window but refuses its attribution, and undoes only what it changed", async () => {
     const row = (type: string) => ({ async search(): Promise<any[]> { return [{ conversionAction: { name: "Lead", type, valueSettings: { defaultValue: 5 }, clickThroughLookbackWindowDays: "30",
       attributionModelSettings: { attributionModel: "GOOGLE_ADS_LAST_CLICK" } } }]; } });
-    await expect(resolveChange(row("GOOGLE_ANALYTICS_4_CUSTOM"), "1", null, { type: "set_conversion_settings", conversion_action_id: "7", default_value: 9 })).rejects.toThrow(/imported .*Goals → Conversions → Summary → "Lead" → Edit settings.*set_key_event_counting/);
+    const imp = await resolveChange(row("GOOGLE_ANALYTICS_4_CUSTOM"), "1", null, { type: "set_conversion_settings", conversion_action_id: "7", default_value: 9, click_window_days: 60 });
+    expect(imp.operations[0].updateMask).toBe("value_settings.default_value,click_through_lookback_window_days");
+    await expect(resolveChange(row("GOOGLE_ANALYTICS_4_CUSTOM"), "1", null, { type: "set_conversion_settings", conversion_action_id: "7", attribution: "DATA_DRIVEN" }))
+      .rejects.toThrow(/imported .*attribution.*Goals → Conversions → Summary → "Lead" → Edit settings/);
     const r = await resolveChange(row("WEBPAGE"), "1", null, { type: "set_conversion_settings", conversion_action_id: "7", default_value: 9, click_window_days: 30 });
     expect(r.operations).toEqual([{ update: { resourceName: "customers/1/conversionActions/7", valueSettings: { defaultValue: 9 } }, updateMask: "value_settings.default_value" }]);
     expect(r.inverse).toEqual({ type: "set_conversion_settings", conversion_action_id: "7", default_value: 5 });

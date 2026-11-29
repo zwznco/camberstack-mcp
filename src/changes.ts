@@ -1665,13 +1665,6 @@ export async function resolveChange(
       const a = await one(`SELECT conversion_action.name, conversion_action.type, conversion_action.value_settings.default_value, conversion_action.click_through_lookback_window_days,
           conversion_action.attribution_model_settings.attribution_model, conversion_action.phone_call_duration_seconds FROM conversion_action WHERE conversion_action.id = ${change.conversion_action_id}`, `Conversion action ${change.conversion_action_id} not found`);
       const c = a.conversionAction;
-      // This used to stop at "Google won't change them through the API", with nothing to do next, and the model dropped the
-      // user's request (prod #55298, 2026-11-29). Name where the user can change it, as set_conversion_counting does.
-      // PROBE_IMPORT_SETTINGS=1 (dev compose only, temporary): skip this so a propose dry-runs the change with Google and shows whether Google refuses it.
-      if (ANALYTICS_IMPORT.test(String(c.type)) && process.env.PROBE_IMPORT_SETTINGS !== "1") throw new Error(`Conversion action "${c.name}" is imported (${c.type}), so Camberstack can't change its value, `
-        + `conversion window or attribution. Tell the user where to: in Google Ads, Goals → Conversions → Summary → "${c.name}" → Edit settings `
-        + `(Google shows which of them an imported action allows). ${String(c.type).startsWith("GOOGLE_ANALYTICS_4") ? "Its counting is GA4's: propose the Google Analytics change set_key_event_counting. " : ""}`
-        + "Or use a different conversion action. Nothing was proposed.");
       const MODEL = { LAST_CLICK: "GOOGLE_ADS_LAST_CLICK", DATA_DRIVEN: "GOOGLE_SEARCH_ATTRIBUTION_DATA_DRIVEN" } as const;
       const model = c.attributionModelSettings?.attributionModel;
       const fields: Record<string, unknown> = {}, mask: string[] = [], said: string[] = [];
@@ -1685,6 +1678,11 @@ export async function resolveChange(
         said.push(`click window ${c.clickThroughLookbackWindowDays} to ${change.click_window_days} days`);
       }
       if (change.attribution && MODEL[change.attribution] !== model) {
+        // An analytics import's value and click window change like any other action's, but its attribution is IMMUTABLE_FIELD
+        // (validate-only on two GA4 imports, 2026-11-29). Until then this refused all three, so a user's value change was dropped (prod #55298).
+        if (ANALYTICS_IMPORT.test(String(c.type))) throw new Error(`Conversion action "${c.name}" is imported (${c.type}), and Google won't change an imported action's `
+          + `attribution through the API (its value and click window can be changed here). Tell the user to check it in Google Ads: Goals → Conversions → Summary → `
+          + `"${c.name}" → Edit settings. Nothing was proposed.`);
         const old = (Object.keys(MODEL) as (keyof typeof MODEL)[]).find((k) => MODEL[k] === model);
         if (!old) throw new Error(`Conversion action "${c.name}" uses ${model}, which Camberstack can't put back on undo; change it in Google Ads.`);
         fields.attributionModelSettings = { attributionModel: MODEL[change.attribution] }; mask.push("attribution_model_settings.attribution_model"); undo.attribution = old;
