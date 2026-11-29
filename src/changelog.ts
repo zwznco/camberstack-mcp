@@ -7,6 +7,14 @@ export interface Release { version: string; date: string; summary: string; items
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.51.0", date: "2026-11-29",
+    summary: "New: ask \"which of my clients need attention?\" and your AI checks every Google Ads account you manage at once.",
+    items: [
+      "**`accounts_health`** checks up to 75 client accounts in one go, last 30 days against the 30 before, and lists the ones that need a look, most urgent first: conversion tracking that stopped recording, ads that stopped spending, spend with no conversions, conversions down by half on similar spend, and disapproved ads.",
+      "Checking doesn't use any of your plan's accounts. Every plan sees which accounts have which problem; the numbers behind each show for the accounts your plan covers (every account on Pro and above).",
+    ],
+  },
+  {
     version: "0.50.0", date: "2026-11-29",
     summary: "New plan: Agency 75 covers up to 75 Google Ads accounts for $99/month. Agency users can switch from their account page, and the difference is prorated.",
   },

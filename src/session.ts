@@ -29,6 +29,7 @@ import { markNoted, takeNote, type NoteVia } from "./result-notes.js";
 import { CONVERSION_ACTIONS_QUERY, KEYWORD_URLS_QUERY, LIVE_ADS_QUERY, adCopyOf, adWording, bidStrategyChanges, callsQuery, campaignChangesQuery, conversionCountsQuery, flaggedWording, keywordUrlOverrides, looksLegal, shortCalls, stoppedConversions, WORDING_NOTE } from "./checks.js";
 import { CAVEATS, MIN_DAYS, add, changeLogQuery, changeLogWindow, overlapNote, overlaps, addDays, between, blocks, localDay, measurable, minus, reading, shown, targets, windows, zero, type Metrics, type Target, type Windows } from "./results.js";
 import { performanceTrend, type Applied } from "./trend.js";
+import { SAYS, checkHealth, rank, type Health } from "./health.js";
 import {
   ChangeSchema, MAX_CHANGES, inverseAfterApply, quotedKeywords, sameSummary, pendingOf, resolveChange, summarize,
   type Change, type ResolvedChange,
@@ -72,6 +73,8 @@ const ACTIVITY_TTL_MS = 6 * 3600_000;
 /** Accounts checked per listing, and how long a listing waits for Google before showing what it has. */
 const ACTIVITY_MAX = 25;
 const ACTIVITY_WAIT_MS = 4000;
+/** accounts_health: client accounts checked per call, how many at once (5 reads each; keep box-wide outbound low), and the time budget. */
+const HEALTH_MAX = 75, HEALTH_PARALLEL = 3, HEALTH_WAIT_MS = 40_000;
 /** Drop a user's cached Google token and account list: on disconnect, and on reconnect (the old token may be revoked). */
 export function clearGoogleCache(userId: string): void {
   tokenCache.delete(userId);
@@ -646,6 +649,80 @@ export class UserSession {
     const rows = this.deps.db.prepare(`SELECT applied_at, summary FROM proposals WHERE user_id = ? AND customer_id = ? AND status = 'applied'
         AND applied_at >= ? ORDER BY applied_at`).all(this.user.id, bareCid(customerId), now() - (days + 1) * 86400) as { applied_at: number; summary: string | null }[];
     return rows.map((r) => ({ date: new Date(r.applied_at * 1000).toISOString().slice(0, 10), summary: String(r.summary ?? "").slice(0, 300) }));
+  }
+
+  /**
+   * accounts_health (health.ts): every client account the login reaches, checked at once. Takes no account for the plan (the
+   * call logs no customer_id), so a Free agency sees which clients need attention before choosing one. Numbers show where
+   * the plan covers the account: every account on Pro and above, the active one on Free and Plus (operator, 2026-11-29: option A);
+   * the rest say what's wrong in words. The demo account, when the login has nothing else, is checked like a real one.
+   */
+  async accountsHealth() {
+    const list = (await this.accounts()).filter((a) => !a.manager);
+    const real = list.filter((a) => !isDemo(a.customerId));
+    const all = real.length ? real : list.filter((a) => isDemo(a.customerId));
+    const targets = all.slice(0, HEALTH_MAX);
+    const today = new Date(now() * 1000).toISOString().slice(0, 10);
+    const deadline = Date.now() + HEALTH_WAIT_MS;
+    const results = new Map<string, Health | null | "late">();
+    let next = 0;
+    const worker = async () => {
+      while (next < targets.length) {
+        const a = targets[next++]!;
+        if (Date.now() > deadline) { results.set(a.customerId, "late"); continue; }
+        try {
+          results.set(a.customerId, await checkHealth((q) => this.ads.search(a.customerId, q, a.loginCustomerId), today, a.currency));
+        } catch { results.set(a.customerId, null); }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(HEALTH_PARALLEL, targets.length) }, worker));
+
+    const managers = new Set((await this.accounts()).filter((a) => a.manager).map((a) => a.customerId));
+    const active = this.planState(managers).active;
+    const allNumbers = this.planName === "pro" || this.planName === "agency" || this.planName === "agency75";
+    const shows = (cid: string) => allNumbers || isDemo(cid) || active.includes(cid);
+    const checked = targets.filter((a) => { const r = results.get(a.customerId); return r && r !== "late"; });
+    const flagged = rank(checked.map((a) => {
+      const h = results.get(a.customerId) as Health;
+      return { a, h, flags: h.flags, cost: h.numbers.last_30_days.cost };
+    }).filter((x) => x.flags.length));
+    const hidden = flagged.filter((x) => !shows(x.a.customerId)).length;
+    const row = ({ a, h }: { a: Account; h: Health }) => ({
+      customer_id: a.customerId, name: a.name,
+      attention: h.flags.map((f) => ({ flag: f, says: SAYS[f] })),
+      ...(shows(a.customerId) ? { numbers: h.numbers } : { numbers: "not on this plan" }),
+      ...(h.unchecked ? { not_checked: h.unchecked } : {}),
+    });
+    const fine = checked.filter((a) => !(results.get(a.customerId) as Health).flags.length);
+    const missed = targets.filter((a) => { const r = results.get(a.customerId); return !r || r === "late"; });
+    return {
+      window: "the last 30 days to yesterday, against the 30 days before",
+      ...(isDemo(all[0]?.customerId ?? "") ? demoNote(DEMO_CID) : {}),
+      accounts_checked: checked.length,
+      need_attention: flagged.map(row),
+      ...(fine.length ? { nothing_flagged: fine.map((a) => ({ customer_id: a.customerId, name: a.name })) } : {}),
+      ...(missed.length ? { not_checked: missed.map((a) => ({ customer_id: a.customerId, name: a.name,
+        why: results.get(a.customerId) === "late" ? "ran out of time; ask again to check the rest" : "Google didn't answer" })) } : {}),
+      ...(all.length > targets.length ? { more_accounts: `${all.length - targets.length} more client accounts weren't checked: this checks up to ${HEALTH_MAX}.` } : {}),
+      ...(hidden ? { plan: this.healthPlanNote(hidden, active) } : {}),
+      note: "Checking takes none of the plan's accounts. To dig into one, use account_overview, conversion_tracking or search_terms_report on it "
+        + "(that counts as using it). Say what each flag means in plain words and lead with the most urgent; don't run the other tools on every account unasked.",
+    };
+  }
+
+  /** Why some accounts show no numbers, and the plans that show them (none named on ChatGPT: plansPage). */
+  private healthPlanNote(hidden: number, active: string[]) {
+    const covers = active.length ? `this plan's active account (${active.join(", ")})` : "the account this plan's user chooses to work on";
+    const why = `Numbers are shown for ${covers}; ${hidden} flagged account${hidden === 1 ? "" : "s"} show${hidden === 1 ? "s" : ""} what's wrong without the numbers.`;
+    if (this.chatgpt) return { why, numbers_for_every_account: "need a different plan", plans_page: this.plansPage };
+    const pro = this.deps.billingLink?.("upgrade", this.user.id) ?? null;
+    const agency = this.deps.agencyAccounts ? this.deps.billingLink?.("agency", this.user.id) ?? null : null;
+    return { why,
+      numbers_for_every_account: `Pro (${PRO_PRICE_LABEL}) up to ${this.deps.proAccounts} accounts`
+        + `${agency ? `, Agency (${AGENCY_PRICE_LABEL}) up to ${this.deps.agencyAccounts}` : ""}`
+        + `${agency && this.deps.agency75Accounts ? `, Agency 75 (${AGENCY75_PRICE_LABEL}) up to ${this.deps.agency75Accounts}` : ""}: each shows every account's numbers here and opens that many to work on.`,
+      upgrade_url: pro, ...(agency ? { agency_upgrade_url: agency } : {}),
+      upgrade_url_expires: pro ? "7 days; personal to this user" : null };
   }
 
   /** performance_trend (trend.ts): a period against the one before, the movers, and what changed around each shift. */

@@ -20,10 +20,10 @@ import { NotGrantedError, grantName } from "./google.js";
 import { adsReport, campaignDetails, conversionTracking, keywordsReport, searchTerms } from "./reads.js";
 
 const SERVER_NAME = "camberstack";
-export const SERVER_VERSION = "0.50.0";
+export const SERVER_VERSION = "0.51.0";
 
 const INSTRUCTIONS = `Camberstack connects the user's Google Ads account.
-Start with list_accounts. Answer the user's questions with account_overview, campaign_details, conversion_tracking, search_terms_report, ads_report and keywords_report; performance_trend (Plus and above) for what changed lately and why; run_gaql (read-only) for anything they don't cover. To change something: propose_changes → show the user the summary and ask for approval → apply_changes.
+Start with list_accounts. With several accounts (an agency's clients, or several brands), accounts_health checks every one at once for what needs attention, without using any of the plan's accounts. Answer the user's questions with account_overview, campaign_details, conversion_tracking, search_terms_report, ads_report and keywords_report; performance_trend (Plus and above) for what changed lately and why; run_gaql (read-only) for anything they don't cover. To change something: propose_changes → show the user the summary and ask for approval → apply_changes.
 Never call apply_changes unless the user has explicitly approved that specific proposal in this conversation. Applied proposals can be reversed with undo_changes, except deletions Google can't reverse: their summary says so with a ⚠, so tell the user before they approve.
 Each Google service is added separately: when a result says one isn't part of the connection, give the user its grant_url (one click adds it); never tell them to reconnect.
 For keyword_ideas and keyword_metrics, leave out location_ids to count searches where the account's campaigns target; pass them (a country, a place or an id) to research another market, or "worldwide" for every location. Each result's target says which market was counted.
@@ -80,6 +80,8 @@ export function servicesOf(name: string, a: unknown): Service[] {
   if (name === "merchant_ad_spend")
     return [...(typeof x.customer_id === "string" && !isDemo(x.customer_id) ? ["ads" as const] : []), ...(realMc ? ["merchant" as const] : [])];
   if (MC_GATED.has(name)) return realMc ? ["merchant"] : [];
+  // Reads every client account of the login; the demo-only login is the one case it isn't real Ads data, and rare.
+  if (name === "accounts_health") return ["ads"];
   if (name === "paid_organic_overlap")
     return [...(typeof x.customer_id === "string" && !isDemo(x.customer_id) ? ["ads" as const] : []), ...(x.site_url !== DEMO_SITE ? ["search_console" as const] : [])];
   if (GATED.has(name) && !PICK_TOOLS.has(name)) return typeof x.customer_id === "string" && !isDemo(x.customer_id) && !isLookup(name, a) ? ["ads"] : [];
@@ -176,6 +178,11 @@ export function flagsOf(name: string, result: unknown, previewOf: string | null)
   if (r.attention && typeof r.attention === "object") f.push(...Object.keys(r.attention).filter((k) => !k.startsWith("more_") && k !== "recommendations_page"));
   if (r.wording_review) f.push("wording_review");
   if (name === "local_services_report") f.push(r.none ? "lsa_empty" : "lsa_data");
+  // accounts_health: which kinds of problem it found, and whether the plan hid some accounts' numbers (the upsell's reach).
+  if (name === "accounts_health" && Array.isArray(r.need_attention)) {
+    f.push(...new Set((r.need_attention as { attention: { flag: string }[] }[]).flatMap((x) => x.attention.map((a) => a.flag))));
+    if (r.plan) f.push("numbers_hidden");
+  }
   return f.length ? f.join(",") : null;
 }
 
@@ -309,6 +316,7 @@ export function buildServer(session: () => UserSession, log: (c: ToolCall) => vo
           + `${s.accountLimit === 1 ? "account" : "accounts"} a tool is used on become${s.accountLimit === 1 ? "s" : ""} the plan's `
           + `(after that, no switching until one has gone ${ACCOUNT_WINDOW_DAYS} days unused). This login has more, so ask the user which to work on before `
           + "calling any tool with a customer_id, and don't survey several on your own. If the user wants to compare before choosing, "
+          + "accounts_health checks every account at once without taking any, and "
           + `account_overview gives a read-only preview of an account without taking it, once per account every ${ACCOUNT_WINDOW_DAYS} days. The demo account never counts.`,
       } } : {}),
       ...(s.lastUnreadable.length ? { unreadable: s.lastUnreadable } : {}),
@@ -397,6 +405,17 @@ export function buildServer(session: () => UserSession, log: (c: ToolCall) => vo
     annotations: read,
   }, (a: { customer_id: string; campaign_id?: string; ad_group_id?: string; days: number; include_paused: boolean; limit: number }) =>
     session().readOn(a.customer_id, (r) => keywordsReport(r, a)));
+
+  tool("accounts_health", {
+    title: "Check every account at once",
+    description: "Checks every Google Ads client account this login reaches (up to 75), in one call, for what needs attention in the last 30 days "
+      + "against the 30 before: conversion tracking that stopped recording, ads that stopped spending, spend with no conversions, conversions down by "
+      + "half on similar spend, and disapproved ads. Returns the accounts that need attention, most urgent first, and the ones with nothing flagged. "
+      + "Use it for \"which of my clients need attention\", \"check all my accounts\", \"anything wrong across my accounts this week\", or to help choose which "
+      + "account to work on. It uses none of the plan's accounts; numbers show for the accounts the plan covers, and the rest say what's wrong in words. "
+      + "Takes 5 to 40 seconds with many accounts.",
+    annotations: read,
+  }, () => session().accountsHealth());
 
   tool("performance_trend", {
     title: "Performance trend: what changed and why",

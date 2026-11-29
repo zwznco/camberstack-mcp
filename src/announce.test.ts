@@ -41,6 +41,21 @@ describe("announcement presets", () => {
     expect(() => ann.start(p.id)).toThrow("already sent");
   });
 
+  it("accounts-health goes to Free and Plus logins reaching 5+ client accounts, never paying plans that already see every account", () => {
+    const { db, ann, user } = setup();
+    const p = PRESETS.find((x) => x.id === "accounts-health")!;
+    const accounts = (id: string, n: number) => db.prepare("UPDATE users SET ads_accounts = ? WHERE id = ?").run(n, id);
+    user("big", "big@example.com"); accounts("big", 18);
+    user("plus", "plus@example.com", "plus"); accounts("plus", 6);
+    user("edge", "edge@example.com"); accounts("edge", 5);
+    user("small", "small@example.com"); accounts("small", 4);
+    user("unknown", "unknown@example.com");
+    user("pro", "pro@example.com", "pro"); accounts("pro", 9);
+    user("gone", "gone@example.com", "free", 1); accounts("gone", 30);
+    expect(ann.recipients(p).map((u) => u.email)).toEqual(["big@example.com", "plus@example.com", "edge@example.com"]);
+    expect(p.body).not.toMatch(/you (have|manage) \d|\$\d/);
+  });
+
   it("an interrupted send finishes without sending anyone twice", async () => {
     const s = setup({ failFor: "b@example.com" });
     s.user("a", "a@example.com"); s.user("b", "b@example.com"); s.user("c", "c@example.com");

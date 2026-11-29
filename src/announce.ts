@@ -19,13 +19,16 @@
  * twice. Once every recipient has it, the preset is marked sent and can't send again.
  */
 import type { DB } from "./db.js";
+/** many_accounts: a login reaching this many client accounts (users.ads_accounts) manages clients or several brands. */
+export const MANY_ACCOUNTS = 5;
 import { now } from "./db.js";
 import type { Lifecycle } from "./lifecycle.js";
 import { esc } from "./pages.js";
 import { LANGS, SURVEY_ID, type Lang, type Survey } from "./survey.js";
 
-export type Audience = "all" | "free" | "pro";
-export const AUDIENCES: Record<Audience, string> = { all: "Everyone", free: "Free plan", pro: "Paid and complimentary plans (Plus, Pro, Agency)" };
+export type Audience = "all" | "free" | "pro" | "many_accounts";
+export const AUDIENCES: Record<Audience, string> = { all: "Everyone", free: "Free plan", pro: "Paid and complimentary plans (Plus, Pro, Agency)",
+  many_accounts: `Free or Plus logins reaching ${MANY_ACCOUNTS}+ Google Ads client accounts` };
 
 export interface Preset {
   id: string;
@@ -104,6 +107,35 @@ The first time you ask, Camberstack gives you a link that adds Tag Manager to yo
 Tag Manager is included on every plan, Free too, alongside every other service. On Free, its changes count toward the same 10 applied changes a month as the rest. What each plan covers: https://camberstack.io/plans
 
 More on what it can do: https://camberstack.io/google-tag-manager-mcp
+
+Adam`,
+  },
+  {
+    id: "accounts-health",
+    plan: "accounts_health went live in 0.51.0 (2026-11-29). Logins reaching 5+ client accounts on Free or Plus, where the "
+      + "check shows other accounts' problems without their numbers: 11 on 2026-11-29. Written as a feature note; it never says how "
+      + "many accounts the reader has (operator, 2026-11-29). No price, as every preset.",
+    audience: "many_accounts",
+    subject: "Check all your Google Ads accounts at once",
+    body: `Hi,
+
+If you look after more than one Google Ads account, Camberstack can now check all of them in one go. In Claude or ChatGPT, ask things like:
+
+- Which of my clients need attention this week?
+- Check all my Google Ads accounts for problems.
+- Is anything broken across my accounts?
+
+It looks at every account your Google login can reach, the last 30 days against the 30 before, and lists the ones that need a look, most urgent first:
+
+- conversion tracking that stopped recording
+- ads that stopped spending
+- spend with no conversions
+- conversions down by half on similar spend
+- disapproved ads
+
+Checking doesn't use any of your plan's accounts. Every plan shows which accounts have which problem; the numbers behind each show for the accounts your plan covers. What each plan covers: https://camberstack.io/plans
+
+If your AI can't see it yet, reload Camberstack's tools. In Claude: start a new chat. In ChatGPT, only if you added Camberstack as a custom connector: Settings → Connectors → Camberstack → Refresh.
 
 Adam`,
   },
@@ -204,7 +236,8 @@ export class Announcements {
   recipients(p: Preset): { id: string; email: string; plan: string; time_zone: string | null }[] {
     const s = this.state(p.id);
     if (s.sent_at) return [];
-    const plan = p.audience === "free" ? "AND u.plan = 'free'" : p.audience === "pro" ? "AND u.plan != 'free'" : "";
+    const plan = p.audience === "free" ? "AND u.plan = 'free'" : p.audience === "pro" ? "AND u.plan != 'free'"
+      : p.audience === "many_accounts" ? `AND u.plan IN ('free', 'plus') AND coalesce(u.ads_accounts, 0) >= ${MANY_ACCOUNTS}` : "";
     return (this.d.db.prepare(`SELECT u.id, u.email, u.plan, u.time_zone FROM users u WHERE u.email_opt_out = 0 ${plan} AND u.created_at <= ?
         AND NOT EXISTS (SELECT 1 FROM email_log e WHERE e.user_id = u.id AND e.kind = ?) ORDER BY u.created_at`)
       .all(s.started_at ?? now(), `announce:${p.id}`) as { id: string; email: string; plan: string; time_zone: string | null }[])
