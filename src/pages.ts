@@ -29,7 +29,7 @@ const CONTACT = "adam@camberstack.io";
  * Set where almost nobody reaches them, so they stay out of the pitch. "" when neither is set. Leading space.
  */
 const dailyLimitsLine = () => {
-  const free = freeDailyAds(), all = dailyAds();
+  const free = freeDailyAds()?.toLocaleString("en-US"), all = dailyAds()?.toLocaleString("en-US");
   if (!free && !all) return "";
   const levels = free && all ? `${free} a day on Free and ${all} on every other plan` : free ? `${free} a day on Free` : `${all} a day on every plan`;
   return ` Google's API quota is shared by everyone using Camberstack, so each login has a daily limit on Google Ads requests: ${levels}.`
@@ -319,7 +319,7 @@ const closer = (title: string, sub: string, ctas: string) =>
 const freeFaq = () => (capOn() ? `<div><h3>What does Free cover?</h3>
 <p>${cap(FREE_TOOLS)} on 1 Google Ads account, with Search Console, Google Analytics, Merchant Center (1 account) and Tag Manager included, and
 ${freeChanges()}. Each change in a proposal you approve and apply counts, so a proposal of 5 edits uses 5; undo, the demo account
-and publishing Tag Manager changes don't count. Reading, asking and proposing are never limited.${plusLine()}</p></div>` : "");
+and publishing Tag Manager changes don't count. Reading, asking and proposing don't count toward it.${plusLine()}</p></div>` : "");
 
 export function homePage(baseUrl: string): string {
   const mcpUrl = `${baseUrl}/mcp`;

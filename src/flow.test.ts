@@ -3868,7 +3868,7 @@ describe("OAuth + MCP end to end", () => {
     expect(plansPage("https://x.test")).not.toContain("Google Ads requests");
     setDailyAds(150, 1000);
     try {
-      const line = "each login has a daily limit on Google Ads requests: 150 a day on Free and 1000 on every other plan.";
+      const line = "each login has a daily limit on Google Ads requests: 150 a day on Free and 1,000 on every other plan.";
       expect(docsPage("https://x.test")).toContain(line);
       expect(docsPage("https://x.test")).toContain('<h3>"Daily limit"</h3>');
       expect(plansPage("https://x.test")).toContain(line);

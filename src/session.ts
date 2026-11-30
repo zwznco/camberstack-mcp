@@ -670,7 +670,7 @@ export class UserSession {
     const common = { stop: "daily_limit", google_ads_requests_today: used, google_ads_requests_per_day: l.limit, resets_at: reset.at };
     const still = "Applying approved changes, undo, change history, the demo account and the other Google services keep working.";
     if (!l.free) {
-      throw new SwitchNotice(`${DAILY_LIMIT_PREFIX} nothing ran. Every plan has a fair-use limit of ${l.limit} Google Ads requests a day per login, `
+      throw new SwitchNotice(`${DAILY_LIMIT_PREFIX} nothing ran. Every plan has a fair-use limit of ${l.limit.toLocaleString("en-US")} Google Ads requests a day per login, `
         + `because Google's API quota is shared by everyone using Camberstack, and this login has reached it; the next opens at ${reset.label}. ${still} `
         + "Tell the user, and don't retry Google Ads reads today. If they need more, they can write to adam@camberstack.io.", common);
     }
@@ -680,7 +680,7 @@ export class UserSession {
     if (this.chatgpt) throw new SwitchNotice(`${head} More requests a day need a different plan: give the user the plans_page link, it describes the plans.`, { ...common, plans_page: this.plansPage });
     const plusUrl = this.plusOffered ? this.deps.billingLink?.("plus", this.user.id) ?? null : null;
     const proUrl = this.deps.billingLink?.("upgrade", this.user.id) ?? null;
-    const paidPer = dailyAds() ? `up to ${dailyAds()} a day, the fair-use limit` : "no daily limit";
+    const paidPer = dailyAds() ? `up to ${dailyAds()!.toLocaleString("en-US")} a day, the fair-use limit` : "no daily limit";
     const pro = { plan: "pro", price: PRO_PRICE_LABEL, covers: `${paidPer} and unlimited applied changes, on up to ${accountsLabel(this.deps.proAccounts)}`, upgrade_url: proUrl };
     if (plusUrl) throw new SwitchNotice(`${head} Paid plans include ${paidPer}: Plus (${PLUS_PRICE_LABEL}) on 1 Google Ads account, Pro (${PRO_PRICE_LABEL}) on up to ${this.deps.proAccounts}.`,
       { ...common, upgrade: { plan: "plus", price: PLUS_PRICE_LABEL, covers: `${paidPer} and unlimited applied changes, on 1 Google Ads account`, cancel: "any time",
