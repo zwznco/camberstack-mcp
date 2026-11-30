@@ -5,7 +5,7 @@
 
 import type { Release } from "./changelog.js";
 import { z } from "zod";
-import { ACCOUNT_WINDOW_DAYS, AGENCY_ACCOUNTS, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, agency75Clause, agency75On, FREE_TOOLS, TREND_REPORT, listedServices, AGENCY_PRICE_LABEL, PLUS_PRICE_LABEL, PRO_ACCOUNTS, PRO_PRICE_LABEL, changeCap, freeChanges, freeChangesShort, servicesAnd, servicesOr } from "./plans.js";
+import { ACCOUNT_WINDOW_DAYS, AGENCY_ACCOUNTS, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, agency75Clause, agency75On, FREE_TOOLS, TREND_REPORT, listedServices, AGENCY_PRICE_LABEL, PLUS_PRICE_LABEL, PRO_ACCOUNTS, PRO_PRICE_LABEL, changeCap, dailyAds, freeChanges, freeChangesShort, freeDailyAds, servicesAnd, servicesOr } from "./plans.js";
 import type { ToolDoc } from "./tools.js";
 
 /** A phrase at the start of a sentence. */
@@ -24,6 +24,17 @@ const serviceCost = (name: string, extra = "") => `${name} is included on every 
   + (capOn() ? ` On Free, its applied changes count toward the ${freeChanges()}, together with every other service's; reading never counts.${plusLine()}` : "");
 
 const CONTACT = "adam@camberstack.io";
+/**
+ * The daily Google Ads request limits (plans.ts setDailyAds), stated once in the docs, the troubleshooting entry and /plans.
+ * Set where almost nobody reaches them, so they stay out of the pitch. "" when neither is set. Leading space.
+ */
+const dailyLimitsLine = () => {
+  const free = freeDailyAds(), all = dailyAds();
+  if (!free && !all) return "";
+  const levels = free && all ? `${free} a day on Free and ${all} on every other plan` : free ? `${free} a day on Free` : `${all} a day on every plan`;
+  return ` Google's API quota is shared by everyone using Camberstack, so each login has a daily limit on Google Ads requests: ${levels}.`
+    + " A request is a read of, or proposal for, a real Google Ads account; applying approved changes, the demo account and the other Google services never count. The count resets at midnight UTC.";
+};
 // Each policy keeps its own date: changing the terms mustn't re-date a privacy policy Google is reviewing.
 const PRIVACY_UPDATED = "2026-11-25"; // Merchant Center query shapes in the usage log
 const TERMS_UPDATED = "2026-11-11"; // Tag Manager went public
@@ -511,7 +522,10 @@ and how to upgrade. Undo and change history always work. <a href="/#pricing">Pla
 <h3>"Change limit"</h3>
 <p>The Free plan includes ${freeChanges()}. Past that, applying a proposal stops: nothing is applied, the proposal stays open, and
 the answer says when the next change opens. Asking, reading, proposing, undo and change history keep working. Plus has unlimited changes on
-one account, Pro and Agency on more. <a href="/#pricing">Plans</a>.</p>` : ""}
+one account, Pro and Agency on more. <a href="/#pricing">Plans</a>.</p>` : ""}${!dailyLimitsLine() ? "" : `
+<h3>"Daily limit"</h3>
+<p>${dailyLimitsLine().trim()} Past it, your AI's next Google Ads read stops until then, and the answer says when it opens; applying,
+undo, change history and the other services keep working. Few people ever reach it; if you need more, write to <a href="mailto:${CONTACT}">${CONTACT}</a>.</p>`}
 <h3>"Search Console access isn't part of this Google connection"</h3>
 <p>The Search Console box was unticked on Google's sign-in screen, or you connected before the Search Console tools existed.
 The same message comes with a personal link: open it and Google adds Search Console to your connection, no reconnecting. The same goes for Google Ads.</p>
@@ -1628,7 +1642,7 @@ Using one more account than your plan covers returns a <code>plan_limit</code> e
 a personal upgrade link valid for 7 days.${changeCap() ? ` On Free, applying a proposal once ${changeCap()} have been applied in the last ${ACCOUNT_WINDOW_DAYS} days
 returns a <code>change_limit</code> result with the date the next one opens; nothing is applied and the proposal stays open. Each change in a
 proposal counts (one of 5 edits uses 5), and a proposal that doesn't fit in what's left stops whole, never in part, saying how many are left.
-Undo, the demo and a Tag Manager publish don't count.` : ""} Undo, change history and billing are never limited. Ask <em>"What plan am I on?"</em> to see your usage.</p>
+Undo, the demo and a Tag Manager publish don't count.` : ""} Undo, change history and billing are never limited.${dailyLimitsLine()} Ask <em>"What plan am I on?"</em> to see your usage.</p>
 
 <h2 id="access">Google API access and your data</h2>
 <p>Camberstack accesses the Google Ads API under its own approved API access, with the user's Google OAuth consent. Search Console, Google Analytics,
@@ -1802,7 +1816,7 @@ ${!capOn() ? "" : `<h2>Plus · ${PLUS_PRICE_LABEL}</h2>
 <h2>Agency 75 · ${AGENCY75_PRICE_LABEL}</h2>
 <p>${all} <strong>up to ${AGENCY75_ACCOUNTS} Google Ads accounts</strong>. Cancel any time.</p>` : ""}
 <h2>On every plan</h2>
-<p>Nothing changes until you approve the proposal, and change history always works. Plans count Google Ads accounts used in the last ${ACCOUNT_WINDOW_DAYS} days; manager (MCC) accounts and the demo account never count.</p>
+<p>Nothing changes until you approve the proposal, and change history always works. Plans count Google Ads accounts used in the last ${ACCOUNT_WINDOW_DAYS} days; manager (MCC) accounts and the demo account never count.${dailyLimitsLine()}</p>
 <p class="muted">Your current plan is on your account page at camberstack.io/account.</p>
 </div>`,
   });

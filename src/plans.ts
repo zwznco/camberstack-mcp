@@ -70,6 +70,27 @@ export const freeChangesShort = () => (changeCapValue ? `${changeCapValue} chang
 export const CHANGE_LIMIT_PREFIX = "Change limit:";
 
 /**
+ * Daily Google Ads request limits (projects/camberstack/PRICING-TEST.md §Daily limits, 2026-11-30). The Cloud project's Basic
+ * access is 15,000 Ads API operations a rolling day for every user together (92.55% used at the 2026-11-03 peak), so each login
+ * gets a ceiling: Free at FREE_DAILY_ADS (set where ~1% of Free days reach it, so it goes unnoticed), every plan, paid and
+ * PRO_EMAILS included, at DAILY_ADS_LIMIT (above every real user's busiest day; it stops a runaway loop). A request is a tool
+ * call that ran on a real Google Ads account (tool_calls.service has ads); applying, the demo and other services never count.
+ * UTC day. Each unset = off. Set once at boot.
+ */
+let freeDailyAdsValue: number | null = null;
+let dailyAdsValue: number | null = null;
+export const setDailyAds = (free: number | null, all: number | null) => {
+  freeDailyAdsValue = free && free > 0 ? Math.floor(free) : null;
+  dailyAdsValue = all && all > 0 ? Math.floor(all) : null;
+};
+export const freeDailyAds = () => freeDailyAdsValue;
+export const dailyAds = () => dailyAdsValue;
+/** Text of a daily limit's stop; the audits (gap-audit, gaql-reliability, service-leakage) skip rows that start with it. */
+export const DAILY_LIMIT_PREFIX = "Daily limit:";
+/** The UTC day (unix seconds at 00:00) a time falls in. */
+export const utcDay = (t: number) => t - (t % 86400);
+
+/**
  * Tools on Plus and above only (operator, 2026-11-23): listed for everyone, a Free call on a real account stops with the
  * plan offer (session.ts requirePlus), and the demo answers anyone. The gap audit's biggest read without a tool was results
  * over time (70 of 86 users split campaign metrics by date, 30 days to 11-23); run_gaql still answers a plain daily

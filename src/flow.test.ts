@@ -21,7 +21,7 @@ import { PUBLIC_MC_CHANGES } from "./merchant-changes.js";
 import { SERVER_VERSION, servicesOf } from "./tools.js";
 import { CHANGELOG } from "./changelog.js";
 import { adsMcpServersPage, chatgptGuidePage, claudeGuidePage, docsPage, geminiGuidePage, homePage, llmsTxt, merchantCenterPage, plansPage, searchConsolePage } from "./pages.js";
-import { parseCapFrom, parseChangeCap, servicesAnd, servicesOr, setChangeCap } from "./plans.js";
+import { parseCapFrom, parseChangeCap, servicesAnd, servicesOr, setChangeCap, setDailyAds } from "./plans.js";
 import { CATALOG_QUERY } from "./gaql.js";
 import { reportBug } from "./sentry.js";
 const MONTHS = ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"];
@@ -3782,6 +3782,100 @@ describe("OAuth + MCP end to end", () => {
         .filter((t) => (db.prepare(`PRAGMA table_info(${t})`).all() as { name: string }[]).some((c) => c.name === "user_id"));
       if (u) for (const t of tables) db.prepare(`DELETE FROM ${t} WHERE user_id = ?`).run(u.id);
       db.prepare("DELETE FROM users WHERE google_sub = ?").run("google-sub-cap-race");
+    }
+  });
+
+  it("with FREE_DAILY_ADS, stops a Free user's Google Ads calls past the day's limit; applying, the demo and listings never count", async () => {
+    googleUser.sub = "google-sub-daily-ads"; googleUser.email = "dailyads@example.com";
+    setChangeCap(10);
+    setDailyAds(3, 50);
+    try {
+      const t = await connect(undefined, "xyz", "203.0.113.7");
+      const uid = (db.prepare("SELECT id FROM users WHERE google_sub = ?").get("google-sub-daily-ads") as { id: string }).id;
+      const read = () => call(t, "run_gaql", { customer_id: "1112223333", query: "SELECT campaign.id, campaign.name FROM campaign" });
+      expect((await call(t, "billing")).json).toMatchObject({ plan: "free", google_ads_requests_today: 0, google_ads_requests_per_day: 3, changes_included: 10 });
+      const one = await read();
+      expect(one.isError).toBe(false);
+      expect(one.json.daily_limit).toBeUndefined();
+      // A proposal reads the account, so it counts; applying it doesn't.
+      const proposal = (await call(t, "propose_changes", { customer_id: "1112223333",
+        changes: [{ type: "add_negative_keywords", campaign_id: "10", keywords: [{ text: "daily ads", match_type: "PHRASE" }] }] })).json.proposal_id as string;
+      expect(proposal).toEqual(expect.any(String));
+      // The third counted call carries the warning (80% of 3 rounds up to 3).
+      const three = await read();
+      expect(three.json.daily_limit).toMatchObject({ google_ads_requests_today: 3, google_ads_requests_per_day: 3, left: 0 });
+      // The fourth stops: a normal result, logged as a notice with no service, account or query shape, so it never counts.
+      const stop = await read();
+      expect(stop.isError).toBe(false);
+      expect(stop.json).toMatchObject({ stop: "daily_limit", google_ads_requests_today: 3, google_ads_requests_per_day: 3,
+        upgrade: { plan: "plus", upgrade_url: expect.stringContaining("http") } });
+      expect(stop.text).toContain("Daily limit: nothing ran. The Free plan includes 3 Google Ads requests a day");
+      expect(stop.text).toContain("Paid plans include up to 50 a day, the fair-use limit");
+      expect(db.prepare("SELECT ok, error, service, customer_id, query_shape FROM tool_calls WHERE user_id = ? ORDER BY id DESC LIMIT 1").get(uid))
+        .toMatchObject({ ok: 1, error: expect.stringMatching(/^Daily limit:/), service: null, customer_id: null, query_shape: null });
+      expect((await call(t, "billing")).json.google_ads_requests_today).toBe(3);
+      // Never counted, never stopped: the demo, listings, and applying (the change cap still applies to that).
+      expect((await call(t, "run_gaql", { customer_id: "0000000001", query: "SELECT campaign.id FROM campaign" })).json.stop).toBeUndefined();
+      expect((await call(t, "list_accounts")).json.stop).toBeUndefined();
+      expect((await call(t, "apply_changes", { proposal_id: proposal })).json.status).toBe("applied");
+      // ChatGPT: the same stop, no price, no plan name, only the plans page.
+      const client = (db.prepare("SELECT client_id FROM tokens WHERE user_id = ? LIMIT 1").get(uid) as { client_id: string }).client_id;
+      const info = (db.prepare("SELECT info FROM clients WHERE client_id = ?").get(client) as { info: string }).info;
+      db.prepare("UPDATE clients SET info = ? WHERE client_id = ?").run(JSON.stringify({ ...JSON.parse(info), redirect_uris: ["https://chatgpt.com/connector/oauth/daily"] }), client);
+      const gpt = await read();
+      expect(gpt.json).toMatchObject({ stop: "daily_limit", plans_page: expect.stringContaining("/plans") });
+      expect(gpt.text.replace(/http:\/\/localhost:\d+\/plans\?t=[\w.-]+/g, "")).not.toMatch(/\bFree plan\b|\bPro\b|\bPlus\b|\$|upgrade/i);
+      db.prepare("UPDATE clients SET info = ? WHERE client_id = ?").run(info, client);
+      // Yesterday's calls don't count today.
+      db.prepare("UPDATE tool_calls SET at = at - 86400 WHERE user_id = ?").run(uid);
+      expect((await read()).json.stop).toBeUndefined();
+      // A paid plan isn't held to Free's limit, only to every plan's (50 here).
+      db.prepare("UPDATE tool_calls SET at = at + 86400 WHERE user_id = ?").run(uid);
+      db.prepare("UPDATE users SET plan = 'plus' WHERE id = ?").run(uid);
+      expect((await read()).json.stop).toBeUndefined();
+      expect((await call(t, "billing")).json).toMatchObject({ google_ads_requests_per_day: 50 });
+    } finally {
+      setChangeCap(null);
+      setDailyAds(null, null);
+    }
+  });
+
+  it("with DAILY_ADS_LIMIT, every plan stops at the fair-use ceiling with nothing to buy; unset, nothing is limited", async () => {
+    googleUser.sub = "google-sub-daily-ceiling"; googleUser.email = "dailyceiling@example.com";
+    const t = await connect(undefined, "xyz", "203.0.113.7");
+    const uid = (db.prepare("SELECT id FROM users WHERE google_sub = ?").get("google-sub-daily-ceiling") as { id: string }).id;
+    db.prepare("UPDATE users SET plan = 'pro' WHERE id = ?").run(uid);
+    const read = () => call(t, "run_gaql", { customer_id: "1112223333", query: "SELECT campaign.id, campaign.name FROM campaign" });
+    // Off: no limit, no usage in billing.
+    expect((await read()).json.stop).toBeUndefined();
+    expect((await call(t, "billing")).json.google_ads_requests_per_day).toBeUndefined();
+    setDailyAds(150, 2);
+    try {
+      // The one call already today counts; the second reaches the ceiling, the third stops.
+      expect((await read()).json.daily_limit).toMatchObject({ google_ads_requests_today: 2, google_ads_requests_per_day: 2, left: 0 });
+      const stop = await read();
+      expect(stop.json).toMatchObject({ stop: "daily_limit", google_ads_requests_per_day: 2 });
+      expect(stop.json.upgrade).toBeUndefined();
+      expect(stop.text).toContain("Every plan has a fair-use limit of 2 Google Ads requests a day per login");
+      expect(stop.text).toContain("adam@camberstack.io");
+    } finally {
+      setDailyAds(null, null);
+    }
+  });
+
+  it("states the daily Google Ads limits in the docs, troubleshooting and /plans only when they're set", () => {
+    expect(docsPage("https://x.test")).not.toContain("Daily limit");
+    expect(plansPage("https://x.test")).not.toContain("Google Ads requests");
+    setDailyAds(150, 1000);
+    try {
+      const line = "each login has a daily limit on Google Ads requests: 150 a day on Free and 1000 on every other plan.";
+      expect(docsPage("https://x.test")).toContain(line);
+      expect(docsPage("https://x.test")).toContain('<h3>"Daily limit"</h3>');
+      expect(plansPage("https://x.test")).toContain(line);
+      // Not in the pitch: the home page and its pricing cards don't mention it.
+      expect(homePage("https://x.test")).not.toContain("Google Ads requests");
+    } finally {
+      setDailyAds(null, null);
     }
   });
 

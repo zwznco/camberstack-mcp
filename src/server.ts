@@ -28,7 +28,7 @@ import { Survey } from "./survey.js";
 import { CancelSurvey } from "./cancel-survey.js";
 import { CHANGELOG } from "./changelog.js";
 import { aboutPage, changelogPage, docsPage, errorPage, infoPage, surveyPage, homePage, chatgptGuidePage, chatgptGuidePagePt, chatgptGuidePageEs, claudeGuidePage, geminiGuidePage, adsMcpServersPage, llmsTxt, merchantCenterPage, analyticsPage, tagManagerPage, plansPage, privacyPage, robotsTxt, searchConsolePage, SITEMAP_PATHS, sitemapXml, termsPage, toolsPage } from "./pages.js";
-import { AGENCY75_ACCOUNTS, setAgency75, setChangeCap } from "./plans.js";
+import { AGENCY75_ACCOUNTS, setAgency75, setChangeCap, setDailyAds } from "./plans.js";
 import { indexNowKey, pageDates, pingIndexNow } from "./lastmod.js";
 import { readCookie } from "./http.js";
 import { initErrorReporting, reportError } from "./sentry.js";
@@ -70,6 +70,7 @@ export interface Service {
 
 export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Service {
   setChangeCap(cfg.freeChangeCap, cfg.freeChangeCapFrom);
+  setDailyAds(cfg.freeDailyAds, cfg.dailyAdsLimit);
   const app = express();
   app.set("trust proxy", 1); // behind Traefik: one hop
   app.disable("x-powered-by");

@@ -17,8 +17,9 @@ or Google Cloud project. A demo account lets anyone try every tool first.
 <sub>Demo account 000-000-0001: sample data for a fictional plumbing business.</sub>
 
 Hosted: `https://camberstack.io/mcp`. Free: every tool and all five services on 1 Google Ads account, with 10 applied
-changes every 30 days (reading and proposing are never limited). Plus $7/mo: unlimited changes on 1 account. Pro $15/mo:
-up to 5 accounts. Agency $49/mo: up to 25.
+changes every 30 days and up to 150 Google Ads requests a day. Plus $7/mo: unlimited changes on 1 account. Pro $15/mo:
+up to 5 accounts. Agency $49/mo: up to 25. Every plan has a fair-use limit of 1,000 Google Ads requests a day per
+login, since Google's API quota is shared by everyone; applying approved changes never counts.
 
 **Setup guides, with screenshots and troubleshooting:** [Connect Google Ads to Claude](https://camberstack.io/google-ads-claude) ·
 [Connect Google Ads to ChatGPT](https://camberstack.io/google-ads-chatgpt) · [every tool](https://camberstack.io/tools) ·

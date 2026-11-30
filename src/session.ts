@@ -10,7 +10,7 @@ import {
   AdsApiError, AdsClient, NotConnectedError, NotGrantedError, SEARCH_CONSOLE_SCOPE, SearchConsoleClient, micros, refreshGoogleToken, revokeGoogleToken,
   type GoogleCreds, type GrantKind, type SearchAnalyticsRequest, type SearchAnalyticsRow, type UrlInspection,
 } from "./google.js";
-import { ACCOUNT_CHOICE_PREFIX, ACCOUNT_WINDOW_DAYS, CHANGE_LIMIT_PREFIX, FREE_TOOLS, PLUS_FEATURE_PREFIX, PLUS_TOOLS, TREND_REPORT, changeCap, changeCapFrom, freeChanges, AGENCY_PRICE_LABEL, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, PLAN_LIMIT_PREFIX, PLUS_ACCOUNTS, PLUS_PRICE_LABEL, PRO_PRICE_LABEL, SwitchNotice, accountsLabel, isPaid, poolOf, planLabel, type Plan, type Pool } from "./plans.js";
+import { ACCOUNT_CHOICE_PREFIX, ACCOUNT_WINDOW_DAYS, CHANGE_LIMIT_PREFIX, DAILY_LIMIT_PREFIX, dailyAds, freeDailyAds, utcDay, FREE_TOOLS, PLUS_FEATURE_PREFIX, PLUS_TOOLS, TREND_REPORT, changeCap, changeCapFrom, freeChanges, AGENCY_PRICE_LABEL, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, PLAN_LIMIT_PREFIX, PLUS_ACCOUNTS, PLUS_PRICE_LABEL, PRO_PRICE_LABEL, SwitchNotice, accountsLabel, isPaid, poolOf, planLabel, type Plan, type Pool } from "./plans.js";
 import { AnalyticsClient, DEMO_PROPERTY, DemoAnalytics, routedAnalytics, type Analytics } from "./ga4.js";
 import { oneRowPerOffer, DEMO_MERCHANT, DemoMerchant, MerchantClient, OverrideStore, routedMerchant, type Merchant, type MerchantAccount } from "./merchant.js";
 import { McChangeSchema, isMcTarget, resolveMcChange, writeMc, type McChange, type McOp, type McResolved } from "./merchant-changes.js";
@@ -622,6 +622,87 @@ export class UserSession {
   private get plusOffered(): boolean { return !this.chatgpt && !!this.deps.plusAvailable && !!changeCap(); }
 
   /**
+   * Google Ads requests this login ran today (UTC): tool calls that read a real Google Ads account or proposed a change to
+   * one (tools.ts servicesOf has "ads"). A stop logs no service, so it never counts; nor does applying, the demo or a failure.
+   */
+  adsRequestsToday(t = now()): number {
+    return (this.deps.db.prepare(`SELECT count(*) n FROM tool_calls WHERE user_id = ? AND at >= ? AND ok = 1
+        AND ',' || coalesce(service, '') || ',' LIKE '%,ads,%'`).get(this.user.id, utcDay(t)) as { n: number }).n;
+  }
+
+  /** This login's daily Google Ads limit (plans.ts setDailyAds): Free's when it's lower, else every plan's; null = none. */
+  private dailyAdsLimit(): { limit: number; free: boolean } | null {
+    const all = dailyAds();
+    const free = this.isPro ? null : freeDailyAds();
+    if (free && (!all || free < all)) return { limit: free, free: true };
+    return all ? { limit: all, free: false } : null;
+  }
+
+  /** When the count resets (the next UTC midnight), in the user's time zone when known: "7:00 PM EST (midnight UTC)". */
+  private dailyReset(t = now()): { at: string; label: string } {
+    const next = utcDay(t) + 86400, iso = new Date(next * 1000).toISOString();
+    let local = "";
+    try {
+      if (this.user.time_zone) local = new Date(next * 1000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: this.user.time_zone, timeZoneName: "short" });
+    } catch { /* an unknown zone: UTC only */ }
+    return { at: iso, label: local ? `${local} (midnight UTC)` : "midnight UTC" };
+  }
+
+  /** The billing tool's view of today's Google Ads requests; nothing when no limit applies. */
+  dailyAdsUsage(t = now()): { google_ads_requests_today?: number; google_ads_requests_per_day?: number; resets_at?: string } {
+    const l = this.dailyAdsLimit();
+    if (!l) return {};
+    return { google_ads_requests_today: this.adsRequestsToday(t), google_ads_requests_per_day: l.limit, resets_at: this.dailyReset(t).at };
+  }
+
+  /**
+   * The daily Google Ads stop (tools.ts, before the account gate, on calls that would count): a normal result
+   * (SwitchNotice), as the change cap's is, so it never reads as a failure in the directories' metrics. Soft under parallel
+   * calls: a burst can pass the limit by a few. Free's stop offers the paid plans (ChatGPT: the plans page only); every
+   * plan's ceiling offers nothing to buy, since no plan lifts it: it says why it exists and where to ask for more.
+   */
+  checkDailyAds(t = now()): void {
+    const l = this.dailyAdsLimit();
+    if (!l) return;
+    const used = this.adsRequestsToday(t);
+    if (used < l.limit) return;
+    const reset = this.dailyReset(t);
+    const common = { stop: "daily_limit", google_ads_requests_today: used, google_ads_requests_per_day: l.limit, resets_at: reset.at };
+    const still = "Applying approved changes, undo, change history, the demo account and the other Google services keep working.";
+    if (!l.free) {
+      throw new SwitchNotice(`${DAILY_LIMIT_PREFIX} nothing ran. Every plan has a fair-use limit of ${l.limit} Google Ads requests a day per login, `
+        + `because Google's API quota is shared by everyone using Camberstack, and this login has reached it; the next opens at ${reset.label}. ${still} `
+        + "Tell the user, and don't retry Google Ads reads today. If they need more, they can write to adam@camberstack.io.", common);
+    }
+    const plan = this.chatgpt ? "The current plan" : "The Free plan";
+    const head = `${DAILY_LIMIT_PREFIX} nothing ran. ${plan} includes ${l.limit} Google Ads requests a day, and this login has used today's; `
+      + `the next opens at ${reset.label}. ${still} Tell the user, and don't retry Google Ads reads today.`;
+    if (this.chatgpt) throw new SwitchNotice(`${head} More requests a day need a different plan: give the user the plans_page link, it describes the plans.`, { ...common, plans_page: this.plansPage });
+    const plusUrl = this.plusOffered ? this.deps.billingLink?.("plus", this.user.id) ?? null : null;
+    const proUrl = this.deps.billingLink?.("upgrade", this.user.id) ?? null;
+    const paidPer = dailyAds() ? `up to ${dailyAds()} a day, the fair-use limit` : "no daily limit";
+    const pro = { plan: "pro", price: PRO_PRICE_LABEL, covers: `${paidPer} and unlimited applied changes, on up to ${accountsLabel(this.deps.proAccounts)}`, upgrade_url: proUrl };
+    if (plusUrl) throw new SwitchNotice(`${head} Paid plans include ${paidPer}: Plus (${PLUS_PRICE_LABEL}) on 1 Google Ads account, Pro (${PRO_PRICE_LABEL}) on up to ${this.deps.proAccounts}.`,
+      { ...common, upgrade: { plan: "plus", price: PLUS_PRICE_LABEL, covers: `${paidPer} and unlimited applied changes, on 1 Google Ads account`, cancel: "any time",
+        upgrade_url: plusUrl, upgrade_url_expires: "7 days; personal to this user" }, or_pro: pro });
+    throw new SwitchNotice(`${head} Pro (${PRO_PRICE_LABEL}) includes ${paidPer}.`,
+      { ...common, upgrade: { ...pro, cancel: "any time", upgrade_url_expires: proUrl ? "7 days; personal to this user" : null,
+        pricing_page: proUrl ? null : `${this.deps.baseUrl}/#pricing` } });
+  }
+
+  /** From 80% of the login's daily Google Ads limit, after a counted call: what's left, so the AI can wrap up before the stop. */
+  dailyAdsWarning(t = now()): { daily_limit?: { google_ads_requests_today: number; google_ads_requests_per_day: number; left: number; resets_at: string; note: string } } {
+    const l = this.dailyAdsLimit();
+    if (!l) return {};
+    const used = this.adsRequestsToday(t) + 1;  // this call: it logs after the result is built
+    if (used < Math.ceil(l.limit * 0.8)) return {};
+    const left = Math.max(0, l.limit - used), reset = this.dailyReset(t);
+    return { daily_limit: { google_ads_requests_today: used, google_ads_requests_per_day: l.limit, left, resets_at: reset.at,
+      note: `${l.free ? (this.chatgpt ? "The current plan" : "The Free plan") : "Every plan's fair-use limit"} is ${l.limit} Google Ads requests a day; `
+        + `${left ? `${left} left today` : "none left today"}, reset at ${reset.label}. Tell the user, and keep the rest of the answer to what's needed.` } };
+  }
+
+  /**
    * PLUS_TOOLS (plans.ts) on a real account need Plus or above: a Free call stops here, before the account gate, so it never
    * takes Free's one account. A normal result (SwitchNotice), like the change cap's stop. The demo answers anyone.
    * On ChatGPT the stop carries only the plans page (its guidelines: no upgrade pitches), and says to give it to the user:
@@ -750,8 +831,8 @@ export class UserSession {
   plan() {
     if (this.chatgpt) {
       const usage = this.planUsage();
-      return this.isPro ? { plan: this.planName, ...usage, plans_page: this.plansPage }
-        : { plan: "free", ...usage, ...this.changeUsage(), included: this.freeIncluded(),
+      return this.isPro ? { plan: this.planName, ...usage, ...this.dailyAdsUsage(), plans_page: this.plansPage }
+        : { plan: "free", ...usage, ...this.dailyAdsUsage(), ...this.changeUsage(), included: this.freeIncluded(),
             note: changeCap() ? "More applied changes, or more accounts at a time, need a different plan." : "More accounts at a time need a different plan.", plans_page: this.plansPage };
     }
     const upgrade = this.deps.billingLink?.("upgrade", this.user.id) ?? null;
@@ -763,7 +844,7 @@ export class UserSession {
     const account_page = `${this.deps.baseUrl}/account`;
     const usage = this.planUsage();
     return this.isPro
-      ? { plan: this.planName, account_page, ...usage,
+      ? { plan: this.planName, account_page, ...usage, ...this.dailyAdsUsage(),
           // Paid is plan = 'plus', 'pro' or 'agency' with a Stripe customer. Otherwise it's complimentary (PRO_EMAILS, or
           // grandfathered Plus with no subscription): nothing to manage or cancel.
           ...(isPaid(this.user.plan) && this.user.stripe_customer
@@ -773,7 +854,7 @@ export class UserSession {
           ...(this.planName === "pro" ? { ...agency, ...agency75 } : {}),
           ...(this.planName === "agency" ? agency75 : {}),
           ...(this.planName === "plus" && upgrade ? { pro: `${changeCap() ? "unlimited applied changes, on " : ""}up to ${accountsLabel(this.deps.proAccounts)}, ${PRO_PRICE_LABEL}, cancel any time`, pro_upgrade_url: upgrade } : {}) }
-      : { plan: "free", account_page, ...usage, ...this.changeUsage(),
+      : { plan: "free", account_page, ...usage, ...this.dailyAdsUsage(), ...this.changeUsage(),
           included: this.freeIncluded(),
           ...(plusUrl ? { plus: `unlimited applied changes and ${TREND_REPORT}, on 1 Google Ads account, ${PLUS_PRICE_LABEL}, cancel any time`, plus_upgrade_url: plusUrl } : {}),
           pro: `${changeCap() ? "unlimited applied changes and the trend report, on " : "the trend report, on "}up to ${accountsLabel(this.deps.proAccounts)}, ${PRO_PRICE_LABEL}, cancel any time`,

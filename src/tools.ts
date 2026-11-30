@@ -10,7 +10,7 @@ import { reachDays } from "./reach.js";
 import { GA_TARGET, PUBLIC_GA_CHANGES, PublicGaChangeSchema, gaSetup } from "./ga4-changes.js";
 import { PUBLIC_SC_CHANGES, SC_TARGET, ScChangeSchema } from "./search-console-changes.js";
 import { FEEDBACK_KINDS, type FeedbackKind } from "./feedback.js";
-import { ACCOUNT_WINDOW_DAYS, AGENCY_ACCOUNTS, AGENCY75_ACCOUNTS, PLUS_TOOLS, agency75On, PRO_ACCOUNTS, PlanLimitError, SwitchNotice, type Service } from "./plans.js";
+import { ACCOUNT_WINDOW_DAYS, DAILY_LIMIT_PREFIX, AGENCY_ACCOUNTS, AGENCY75_ACCOUNTS, PLUS_TOOLS, agency75On, PRO_ACCOUNTS, PlanLimitError, SwitchNotice, type Service } from "./plans.js";
 import { DEMO_SITE } from "./demo.js";
 import { isDemo, type Account, type ScWindowOpts, type UserSession } from "./session.js";
 import { isUnexpected, reportError } from "./sentry.js";
@@ -21,7 +21,7 @@ import { NotGrantedError, grantName } from "./google.js";
 import { adsReport, campaignDetails, conversionTracking, keywordsReport, searchTerms } from "./reads.js";
 
 const SERVER_NAME = "camberstack";
-export const SERVER_VERSION = "0.51.0";
+export const SERVER_VERSION = "0.53.0";
 
 const INSTRUCTIONS = `Camberstack connects the user's Google Ads account.
 Start with list_accounts. With several accounts (an agency's clients, or several brands), accounts_health checks every one at once for what needs attention, without using any of the plan's accounts. Answer the user's questions with account_overview, campaign_details, conversion_tracking, search_terms_report, ads_report and keywords_report; performance_trend (Plus and above) for what changed lately and why; run_gaql (read-only) for anything they don't cover. To change something: propose_changes → show the user the summary and ask for approval → apply_changes.
@@ -214,7 +214,11 @@ export function buildServer(session: () => UserSession, log: (c: ToolCall) => vo
       let flags: string | null = null;
       let offered: string | null = null;
       const services = servicesOf(name, a);
+      // Counts toward the daily Google Ads limits (plans.ts setDailyAds): a call on a real Google Ads account.
+      const adsCall = services.includes("ads");
       try {
+        // The daily Google Ads limits stop a counted call before anything else, so a stopped call takes no account.
+        if (adsCall) session().checkDailyAds();
         // A Plus tool stops a Free user before the account gate, so the stop never takes Free's one account (session.ts requirePlus).
         if (PLUS_TOOLS.has(name) && typeof cid === "string") session().requirePlus(name, cid);
         if ((GATED.has(name) || MC_GATED.has(name)) && typeof cid === "string") {
@@ -227,7 +231,9 @@ export function buildServer(session: () => UserSession, log: (c: ToolCall) => vo
         const result = await fn(a);
         try { flags = flagsOf(name, result, preview && typeof cid === "string" ? cid.replace(/-/g, "") : null); } catch { /* never breaks a tool */ }
         // A look before the plan's first pick (session.ts admit): it took no account, and the model should say so.
-        out = ok(previewText ? { preview: previewText, ...(result as object) } : result);
+        const body = previewText ? { preview: previewText, ...(result as object) } : result;
+        const warn = adsCall ? session().dailyAdsWarning() : {};
+        out = ok(warn.daily_limit && body && typeof body === "object" && !Array.isArray(body) ? { ...(body as object), ...warn } : body);
       } catch (e) {
         if (e instanceof SwitchNotice) {
           // A question for the user, not a failure: a normal result (plans.ts SwitchNotice).
@@ -254,7 +260,9 @@ export function buildServer(session: () => UserSession, log: (c: ToolCall) => vo
           tool: name, customerId: typeof cid === "string" && !notice && !preview ? (cid.startsWith("mc:") ? cid : cid.replace(/-/g, "")) : null,
           ok: !("isError" in out), error: "isError" in out ? out.content[0]!.text.slice(7, 1007) : notice?.slice(0, 1000) ?? null,
           ms: Date.now() - t0, bytes: out.content[0]!.text.length,
-          queryShape: (name === "run_gaql" || name === "merchant_report") && typeof (a as { query?: unknown })?.query === "string" ? queryShape((a as { query: string }).query) : null,
+          // A daily-limit stop ran no query: no shape, so the gap and reliability audits don't read it as one.
+          queryShape: (name === "run_gaql" || name === "merchant_report") && typeof (a as { query?: unknown })?.query === "string"
+            && !notice?.startsWith(DAILY_LIMIT_PREFIX) ? queryShape((a as { query: string }).query) : null,
           service: services.length && !("isError" in out) && !notice && !preview ? services.join(",") : null,
           // A result's grant_url (search_console_sites, analytics_properties, …) names only the service, never edit.
           grantOffered: offered ?? GRANT_LINK.exec(out.content[0]!.text)?.[1] ?? null,

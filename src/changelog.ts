@@ -7,6 +7,18 @@ export interface Release { version: string; date: string; summary: string; items
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.53.0", date: "2026-11-30",
+    summary: "Free is 10 applied changes every 30 days again, for everyone. New accounts from 0.52.0 move to it, with no daily request count.",
+    items: [
+      "Google's API quota is shared by everyone using Camberstack, so each login now has a daily limit on Google Ads requests: 150 a day on Free and 1,000 on paid plans. Few people ever reach it: it's above almost every day anyone has used Camberstack.",
+      "A request is a read of, or proposal for, a real Google Ads account. Applying approved changes, undo, change history, the demo account and the other Google services never count, and the count resets at midnight UTC. Your AI hears when a few are left, so it can wrap up.",
+    ],
+  },
+  {
+    version: "0.52.0", date: "2026-11-30",
+    summary: "New Free accounts get 20 requests a day in place of 10 applied changes a month, and your first day is unlimited.",
+  },
+  {
     version: "0.51.0", date: "2026-11-29",
     summary: "New: ask \"which of my clients need attention?\" and your AI checks every Google Ads account you manage at once.",
     items: [
