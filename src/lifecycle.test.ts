@@ -3,7 +3,7 @@ import express from "express";
 import type { AddressInfo } from "node:net";
 import { openDb, now } from "./db.js";
 import { Lifecycle } from "./lifecycle.js";
-import { setChangeCap, setDailyCap } from "./plans.js";
+import { setChangeCap } from "./plans.js";
 
 const DAY = 86400;
 /** 10am in Chicago (the fallback zone), so the morning window is open unless a test says otherwise. */
@@ -453,55 +453,6 @@ describe("lifecycle emails", () => {
     try { expect(await lc.run()).toBe(0); } finally { console.error = err; }
     fail = false;
     expect(await lc.run()).toBe(1);
-  });
-});
-
-describe("daily_limit (DAILY-CAP.md)", () => {
-  it("goes once to a Free user the daily cap stopped, never to paid users or with the cap off, and names no app or Ads data", async () => {
-    const { db, lc, sent, user, call } = setup();
-    setDailyCap(20, 0);
-    try {
-      const stopped = (userId: string) => { call(userId, "account_overview");
-        db.prepare("INSERT INTO tool_calls (at, user_id, tool, ok, error, ms, bytes) VALUES (?, ?, 'run_gaql', 1, ?, 10, 10)")
-          .run(now() - 7200, userId, "Daily limit: nothing ran. The Free plan includes 20 requests a day on the user's own Google accounts."); };
-      user("daily", "daily@example.com", 5); stopped("daily");
-      user("paid", "paid@example.com", 5, "plus"); stopped("paid");
-      for (const id of ["daily", "paid"]) db.prepare("INSERT INTO email_log (user_id, kind, sent_at) VALUES (?, 'check_in', ?)").run(id, now() - 17 * DAY);
-      // An email from us yesterday (first_steps) doesn't hold it: it answers what the user just hit, as change_limit does.
-      db.prepare("INSERT INTO email_log (user_id, kind, sent_at) VALUES ('daily', 'first_steps', ?)").run(now() - DAY);
-      expect(lc.pending("daily").map((d) => d.kind)).toEqual(["daily_limit"]);
-      expect(lc.pending("paid").map((d) => d.kind)).not.toContain("daily_limit");
-      await lc.run();
-      const m = sent.find((x) => x.to[0] === "daily@example.com");
-      expect(m.subject).toBe("Your AI hit Camberstack's daily limit");
-      expect(m.text).toContain("Your AI used all 20 of Free's requests for the day in Camberstack");
-      expect(m.text).toContain("resets at midnight UTC");
-      expect(m.text).not.toMatch(/ChatGPT|Claude/);
-      expect(sent.some((x) => x.to[0] === "paid@example.com" && /daily limit/i.test(x.subject))).toBe(false);
-      sent.length = 0;
-      await lc.run();
-      expect(sent.some((x) => /daily limit/i.test(x.subject))).toBe(false);  // once
-      setDailyCap(null);
-      user("off", "off@example.com", 5); stopped("off");
-      expect(lc.pending("off").map((d) => d.kind)).not.toContain("daily_limit");
-    } finally { setDailyCap(null); }
-  });
-
-  it("welcomes a daily-cohort signup with the daily limit, and an earlier one with the change cap", async () => {
-    const { db, lc, sent, user } = setup(() => new Date("2026-10-14T03:00:00Z"));
-    setChangeCap(10);
-    setDailyCap(20, now() - 3600);
-    try {
-      user("new", "new@example.com", 0);
-      user("earlier", "earlier@example.com", 0.1);  // signed up 2.4h ago, before the switch-on an hour ago
-      for (const id of ["new", "earlier"]) db.prepare("INSERT INTO tokens (token_hash, kind, client_id, user_id, scopes, expires_at) VALUES (?, 'refresh', 'c', ?, '', ?)").run(`h-${id}`, id, now() + DAY);
-      await lc.transactional();
-      const to = (e: string) => sent.find((m) => m.to[0] === e)!;
-      expect(to("new@example.com").text).toContain("20 requests a day");
-      expect(to("new@example.com").text).not.toContain("applied changes every");
-      expect(to("earlier@example.com").text).toContain("10 applied changes every 30 days");
-      expect(to("earlier@example.com").text).not.toContain("requests a day");
-    } finally { setChangeCap(null); setDailyCap(null); }
   });
 });
 

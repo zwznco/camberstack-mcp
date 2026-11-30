@@ -5,43 +5,23 @@
 
 import type { Release } from "./changelog.js";
 import { z } from "zod";
-import { ACCOUNT_WINDOW_DAYS, AGENCY_ACCOUNTS, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, agency75Clause, agency75On, FREE_TOOLS, TREND_REPORT, listedServices, AGENCY_PRICE_LABEL, PLUS_PRICE_LABEL, dailyCapFrom, dateLabel, PRO_ACCOUNTS, PRO_PRICE_LABEL, changeCap, dailyCap, freeChanges, freeLimit, freeLimitShort, newSignupModel, paidLifts, REQUEST_DEFINITION, servicesAnd, servicesOr } from "./plans.js";
+import { ACCOUNT_WINDOW_DAYS, AGENCY_ACCOUNTS, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, agency75Clause, agency75On, FREE_TOOLS, TREND_REPORT, listedServices, AGENCY_PRICE_LABEL, PLUS_PRICE_LABEL, PRO_ACCOUNTS, PRO_PRICE_LABEL, changeCap, freeChanges, freeChangesShort, servicesAnd, servicesOr } from "./plans.js";
 import type { ToolDoc } from "./tools.js";
 
 /** A phrase at the start of a sentence. */
 const cap = (s: string) => s[0]!.toUpperCase() + s.slice(1);
-/**
- * The public site describes the Free a new signup gets (plans.ts newSignupModel): the daily request cap once it's on
- * (DAILY-CAP.md), else the change cap. Off, every helper below returns what the change-cap copy always said.
- */
-const daily = () => newSignupModel() === "daily";
-/** Free's limit as the site states it: "20 requests a day" / "10 applied changes every 30 days". */
-const pubLimit = () => freeLimit(newSignupModel());
-const pubLimitShort = () => freeLimitShort(newSignupModel());
-/** What paid plans lift: "unlimited requests and changes" / "unlimited applied changes". */
-const pubLifts = () => paidLifts(newSignupModel());
-/** Plus's pitch in a phrase: "no daily limit" / "unlimited changes". */
-/**
- * Free users who joined before the daily cap keep the change cap (plans.ts freeModel), so wherever the site states Free's
- * limit it says so; otherwise a user stopped by the change cap reads a limit the site never mentions. Leading space.
- */
-const legacyFree = () => (daily() && changeCap() ? `Free accounts created before ${dateLabel(dailyCapFrom())} work differently: no daily limit, and ${freeChanges()} instead.` : "");
-const pubUnlimited = () => (daily() ? "no daily limit" : "unlimited changes");
 /** Plus, in a sentence; empty with the change cap off (Plus would equal Free). Leading space, for the end of a paragraph. */
-const plusLine = () => (capOn() ? ` Plus (${PLUS_PRICE_LABEL}) has ${daily() ? "no daily limit" : "unlimited applied changes"} and ${TREND_REPORT} on 1 Google Ads account.` : "");
+const plusLine = () => (capOn() ? ` Plus (${PLUS_PRICE_LABEL}) has unlimited applied changes and ${TREND_REPORT} on 1 Google Ads account.` : "");
 /** What Pro and Agency cover besides more accounts. */
-const paidCovers = () => (capOn() ? `Everything in Free with ${daily() ? "no daily limit" : pubLifts()} and the trend report, on` : "Everything in Free with the trend report, on");
+const paidCovers = () => (capOn() ? "Everything in Free with unlimited applied changes and the trend report, on" : "Everything in Free with the trend report, on");
 /**
  * The change cap (plans.ts changeCap) is on: Plus is sold, as unlimited changes on 1 account, and leads the pricing
  * (highlighted), since most users have one Google Ads account (69% on 2026-10-28). Off, Plus would equal Free and isn't shown.
  */
-const capOn = () => !!changeCap() || daily();
+const capOn = () => !!changeCap();
 /** A service page's "What does it cost?": included everywhere, and on Free its applied changes share the change cap. */
 const serviceCost = (name: string, extra = "") => `${name} is included on every plan, <a href="/#pricing">Free</a> too${extra}.`
-  + (!capOn() ? "" : daily()
-    ? (name === "Search Console" ? ` Search Console never counts toward Free's daily limit.${plusLine()}`
-      : ` On Free, it counts toward the ${pubLimit()}.${plusLine()}`)
-    : ` On Free, its applied changes count toward the ${freeChanges()}, together with every other service's; reading never counts.${plusLine()}`);
+  + (capOn() ? ` On Free, its applied changes count toward the ${freeChanges()}, together with every other service's; reading never counts.${plusLine()}` : "");
 
 const CONTACT = "adam@camberstack.io";
 // Each policy keeps its own date: changing the terms mustn't re-date a privacy policy Google is reviewing.
@@ -327,29 +307,29 @@ const closer = (title: string, sub: string, ctas: string) =>
 /** The homepage's "What does Free cover?" while the change cap is on; nothing otherwise. */
 const freeFaq = () => (capOn() ? `<div><h3>What does Free cover?</h3>
 <p>${cap(FREE_TOOLS)} on 1 Google Ads account, with Search Console, Google Analytics, Merchant Center (1 account) and Tag Manager included, and
-${daily() ? `${pubLimit()}. ${REQUEST_DEFINITION}` : `${freeChanges()}. Each change in a proposal you approve and apply counts, so a proposal of 5 edits uses 5; undo, the demo account
-and publishing Tag Manager changes don't count. Reading, asking and proposing are never limited.`}${plusLine()}</p></div>` : "");
+${freeChanges()}. Each change in a proposal you approve and apply counts, so a proposal of 5 edits uses 5; undo, the demo account
+and publishing Tag Manager changes don't count. Reading, asking and proposing are never limited.${plusLine()}</p></div>` : "");
 
 export function homePage(baseUrl: string): string {
   const mcpUrl = `${baseUrl}/mcp`;
   return layout({
     baseUrl, path: "/", wide: true,
     title: "Camberstack: hosted Google Ads MCP for Claude and ChatGPT",
-    description: `A hosted Google Ads MCP server for Claude, ChatGPT and Cursor. Your AI proposes changes and nothing changes until you approve each one. Free for 1 account with ${pubLimitShort()}; ${PRO_PRICE_LABEL} for ${PRO_ACCOUNTS}.`,
+    description: `A hosted Google Ads MCP server for Claude, ChatGPT and Cursor. Your AI proposes changes, you approve each one, and undo takes one step; the few changes Google can't reverse are flagged first. Free for 1 account with ${freeChangesShort()}; ${PRO_PRICE_LABEL} for ${PRO_ACCOUNTS}.`,
     jsonLd: {
       "@context": "https://schema.org", "@type": "SoftwareApplication", name: "Camberstack",
       applicationCategory: "BusinessApplication", operatingSystem: "Web", url: baseUrl, sameAs: SAME_AS,
-      description: "Hosted Google Ads MCP server for Claude, ChatGPT and other MCP apps: read-only queries, optional Search Console, Google Analytics 4, Merchant Center and Tag Manager, and changes made only after you approve them.",
+      description: "Hosted Google Ads MCP server for Claude, ChatGPT and other MCP apps: read-only queries, optional Search Console, Google Analytics 4, Merchant Center and Tag Manager, and approved changes with undo.",
       offers: [
         { "@type": "Offer", name: "Free", price: "0", priceCurrency: "USD",
-          description: `${cap(FREE_TOOLS)}, with ${pubLimit()}, on 1 Google Ads account.` },
-        ...(capOn() ? [{ "@type": "Offer", name: "Plus", price: "7", priceCurrency: "USD", description: `${cap(pubLifts())}, on 1 Google Ads account.`,
+          description: `${cap(FREE_TOOLS)}, with ${freeChanges()}, on 1 Google Ads account.` },
+        ...(capOn() ? [{ "@type": "Offer", name: "Plus", price: "7", priceCurrency: "USD", description: `Unlimited applied changes, on 1 Google Ads account.`,
           priceSpecification: { "@type": "UnitPriceSpecification", price: "7", priceCurrency: "USD", billingDuration: "P1M", unitCode: "MON" } }] : []),
-        { "@type": "Offer", name: "Pro", price: "15", priceCurrency: "USD", description: `Every tool${capOn() ? `, with ${pubLifts()},` : ""} on up to ${PRO_ACCOUNTS} Google Ads accounts.`,
+        { "@type": "Offer", name: "Pro", price: "15", priceCurrency: "USD", description: `Every tool${capOn() ? ", with unlimited applied changes," : ""} on up to ${PRO_ACCOUNTS} Google Ads accounts.`,
           priceSpecification: { "@type": "UnitPriceSpecification", price: "15", priceCurrency: "USD", billingDuration: "P1M", unitCode: "MON" } },
-        { "@type": "Offer", name: "Agency", price: "49", priceCurrency: "USD", description: `Every tool${capOn() ? `, with ${pubLifts()},` : ""} on up to ${AGENCY_ACCOUNTS} Google Ads accounts.`,
+        { "@type": "Offer", name: "Agency", price: "49", priceCurrency: "USD", description: `Every tool${capOn() ? ", with unlimited applied changes," : ""} on up to ${AGENCY_ACCOUNTS} Google Ads accounts.`,
           priceSpecification: { "@type": "UnitPriceSpecification", price: "49", priceCurrency: "USD", billingDuration: "P1M", unitCode: "MON" } },
-        ...(agency75On() ? [{ "@type": "Offer", name: "Agency 75", price: "99", priceCurrency: "USD", description: `Every tool${capOn() ? `, with ${pubLifts()},` : ""} on up to ${AGENCY75_ACCOUNTS} Google Ads accounts.`,
+        ...(agency75On() ? [{ "@type": "Offer", name: "Agency 75", price: "99", priceCurrency: "USD", description: `Every tool${capOn() ? ", with unlimited applied changes," : ""} on up to ${AGENCY75_ACCOUNTS} Google Ads accounts.`,
           priceSpecification: { "@type": "UnitPriceSpecification", price: "99", priceCurrency: "USD", billingDuration: "P1M", unitCode: "MON" } }] : []),
       ],
     },
@@ -358,7 +338,7 @@ export function homePage(baseUrl: string): string {
 <div class="hero-copy">
 <p class="eyebrow"><span class="dot ok"></span>Free for 1 Google Ads account. No card.</p>
 <h1>A hosted Google Ads MCP server</h1>
-<p class="lede">Your AI reads your Google Ads account and proposes changes. Nothing changes until you approve.</p>
+<p class="lede">Your AI reads your Google Ads account and proposes changes. Nothing changes until you approve, and undo takes one message; the few changes Google can't reverse are flagged first.</p>
 <div class="ctas"><a class="btn btn-lg" href="#setup">Connect for free</a><a class="btn btn-lg btn-ghost" href="#demo">Try the demo account</a></div>
 <p class="works">Works with <span>Claude</span><span>ChatGPT</span><span>Cursor</span><span>Claude Code</span><span>any MCP app</span></p>
 </div>
@@ -367,7 +347,7 @@ export function homePage(baseUrl: string): string {
 
 <section class="band"><div class="wrap">
 <div class="pillars">
-<div><h3>Every change on record</h3><p>Every change you approve is listed on your <a href="/account">account page</a>: what changed, where and when. Ask your AI what changed this week and it reads the same list.</p></div>
+<div><h3>Undo on every plan</h3><p>Ask your AI to undo a change, and it reverses exactly that change. Every applied change is listed on your <a href="/account">account page</a>, with its undo if it has one. The few Google can't reverse warn you before you approve.</p></div>
 <div><h3>Warnings before you approve</h3><p>Turning a campaign on, more than doubling a budget or bid, or switching bid strategy is flagged in the proposal.</p></div>
 <div><h3>A demo account to try first</h3><p>Every tool works on a <a href="#demo">sample account</a> before you use your own. Changes there never reach Google.</p></div>
 </div>
@@ -397,7 +377,7 @@ export function homePage(baseUrl: string): string {
 <dt>Reports</dt><dd>Any GA4 report by dimension and metric, for example paid against organic traffic last month.</dd>
 <dt>Setup check</dt><dd>Each property's web streams and measurement IDs, which events count as key events, and which Google Ads accounts it's linked to.</dd>
 </dl>
-<p>It can also change that setup, with the same proposal and approval as a Google Ads change:</p>
+<p>It can also change that setup, with the same proposal, approval and undo as a Google Ads change:</p>
 ${pairList([
   ["Create a GA4 property with a web stream (the result gives the measurement ID and the tag your site needs)", "Moves the property it created to Google Analytics' trash (restorable there for 35 days)"],
   ["Mark or unmark an event as a key event", "Restores the previous setting"],
@@ -427,25 +407,24 @@ ${cmd(`{ "mcpServers": { "camberstack": { "url": "${mcpUrl}" } } }`)}</div>
 <p class="muted small">Your AI app handles sign-in. Google shows exactly what Camberstack asks for before anything is shared: your Google Ads, and (optional) Search Console, Google Analytics, Merchant Center and Tag Manager. Camberstack changes nothing without your approval.</p>
 <div class="demo" id="demo"><h3>Want to look first?</h3>
 <p>Connect, then ask <em>"Show me Camberstack's demo account"</em>. It's a sample plumbing business with six months of
-campaigns and search terms, so you can try questions, proposals and applying without touching a real account.
+campaigns and search terms, so you can try questions, proposals, applying and undo without touching a real account.
 Changes there never reach Google, and the demo doesn't count as one of your plan's accounts. A Google login with no Google Ads access gets the demo automatically.</p></div>
 </div></section>
 
 <section class="sec sec-tint" id="pricing"><div class="wrap">
-<div class="sec-head"><p class="kicker">Pricing</p><h2>${capOn() ? `Free for one account. ${PLUS_PRICE_LABEL} ${daily() ? "with no daily limit" : "for unlimited changes"}, ${PRO_PRICE_LABEL} for ${PRO_ACCOUNTS} accounts, ${AGENCY_PRICE_LABEL} for ${AGENCY_ACCOUNTS}${agency75On() ? `, ${AGENCY75_PRICE_LABEL} for ${AGENCY75_ACCOUNTS}` : ""}.`
+<div class="sec-head"><p class="kicker">Pricing</p><h2>${capOn() ? `Free for one account. ${PLUS_PRICE_LABEL} for unlimited changes, ${PRO_PRICE_LABEL} for ${PRO_ACCOUNTS} accounts, ${AGENCY_PRICE_LABEL} for ${AGENCY_ACCOUNTS}${agency75On() ? `, ${AGENCY75_PRICE_LABEL} for ${AGENCY75_ACCOUNTS}` : ""}.`
   : `Free for one account. ${PRO_PRICE_LABEL} for ${PRO_ACCOUNTS}, ${AGENCY_PRICE_LABEL} for ${AGENCY_ACCOUNTS}${agency75On() ? `, ${AGENCY75_PRICE_LABEL} for ${AGENCY75_ACCOUNTS}` : ""}.`}</h2></div>
 <div class="plans">
-<div class="plan"><h3>Free</h3><p class="price">$0</p><p>${cap(FREE_TOOLS)}, with ${pubLimit()}, on <strong>1 Google Ads account</strong>. No card.</p>
+<div class="plan"><h3>Free</h3><p class="price">$0</p><p>${cap(FREE_TOOLS)}, with ${freeChanges()} and undo, on <strong>1 Google Ads account</strong>. No card.</p>
 <p class="plan-cta"><a class="btn btn-ghost" href="#setup">Connect for free</a></p></div>${!capOn() ? "" : `
-<div class="plan plan-pro"><h3>Plus</h3><p class="price">${PLUS_PRICE_LABEL}</p><p>${daily() ? "No daily limit" : "Unlimited applied changes"} and the trend report (what moved, on what day, and what changed around then), on <strong>1 Google Ads account</strong>, for anyone who ${daily() ? "uses it every day" : "makes more than a few changes a month"}. Cancel any time.</p>
+<div class="plan plan-pro"><h3>Plus</h3><p class="price">${PLUS_PRICE_LABEL}</p><p>Unlimited applied changes and the trend report (what moved, on what day, and what changed around then), on <strong>1 Google Ads account</strong>, for anyone who makes more than a few changes a month. Cancel any time.</p>
 <p class="plan-cta"><a class="btn" href="/account?upgrade=plus">Get Plus</a></p><p class="muted small">Connect Camberstack to your AI app first; you'll sign in with the same Google account.</p></div>`}
 <div class="plan${capOn() ? "" : " plan-pro"}"><h3>Pro</h3><p class="price">${PRO_PRICE_LABEL}</p><p>${paidCovers()} <strong>up to ${PRO_ACCOUNTS} Google Ads accounts</strong>, for owners with a few brands and freelancers with a few clients. Cancel any time; you keep Pro until the end of the month you paid for.</p>
 <p class="plan-cta"><a class="btn${capOn() ? " btn-ghost" : ""}" href="/account?upgrade=1">Upgrade to Pro</a></p>${capOn() ? "" : `<p class="muted small">Connect Camberstack to your AI app first; you'll sign in with the same Google account.</p>`}</div>
 <div class="plan"><h3>Agency</h3><p class="price">${AGENCY_PRICE_LABEL}</p><p>${paidCovers()} <strong>up to ${AGENCY_ACCOUNTS} Google Ads accounts</strong>, for agencies and anyone managing clients through a manager (MCC) account. Already on Pro? Switch from your account page; the difference is prorated.</p>
 <p class="plan-cta"><a class="btn btn-ghost" href="/account?upgrade=agency">Upgrade to Agency</a></p>${agency75On() ? `
 <p class="muted small">More clients? <strong>Agency 75</strong> covers up to ${AGENCY75_ACCOUNTS} accounts for ${AGENCY75_PRICE_LABEL}. <a href="/account?upgrade=agency75">Upgrade to Agency 75</a></p>` : ""}</div>
-</div>${legacyFree() ? `
-<p class="muted small">${legacyFree()}</p>` : ""}
+</div>
 </div></section>
 
 <section class="sec"><div class="wrap">
@@ -472,7 +451,7 @@ and how to upgrade. Undo and change history always work.</p></div>
 </div>
 </div></section>
 
-${closer("Ask your Google Ads account a question.", `Free for one account, with ${pubLimitShort()}.`,
+${closer("Ask your Google Ads account a question.", `Free for one account, with ${freeChangesShort()} and undo.`,
   `<a class="btn btn-lg" href="#setup">Connect for free</a><a class="btn btn-lg btn-ghost" href="#demo">Try the demo account</a>`)}
 `,
   });
@@ -486,7 +465,7 @@ const ASK_FIRST = `<h2>What to ask first</h2>
 <li><em>"Which search terms cost the most in the last 30 days?"</em></li>
 <li><em>"Add 'jobs' as a negative keyword to my Search campaign. Show me the change first."</em></li>
 <li><em>"Build a paused Performance Max campaign for my homepage, using the images already in my account."</em></li>
-<li><em>"What did you change this week?"</em></li>
+<li><em>"What did you change this week? Undo the last change."</em></li>
 <li><em>"Which searches am I paying for that my site already ranks for organically?"</em></li>
 <li>Not ready to use your real account? <em>"Show me Camberstack's demo account."</em></li>
 </ul>`;
@@ -529,14 +508,10 @@ If everything in it is already in place, there's nothing left to apply. Proposal
 <h3>"Plan limit"</h3>
 <p>The Free plan covers one Google Ads account at a time; another opens once it has gone ${ACCOUNT_WINDOW_DAYS} days unused. On a second account, it says when another account opens
 and how to upgrade. Undo and change history always work. <a href="/#pricing">Plans</a>.</p>${capOn() ? `
-${daily() ? `<h3>"Daily limit"</h3>
-<p>Free includes ${pubLimit()}. Past that, reads and changes stop until midnight UTC; the demo and Search Console keep working.
-Plus has no daily limit on one account, Pro and Agency on more.
-<a href="/#pricing">Plans</a>.</p>` : ""}${!changeCap() ? "" : `<h3>"Change limit"</h3>
-<p>${daily() ? `Free accounts created before ${dateLabel(dailyCapFrom())} include` : "The Free plan includes"}
-${freeChanges()}. Past that, applying a proposal stops: nothing is applied, the proposal stays open, and
+<h3>"Change limit"</h3>
+<p>The Free plan includes ${freeChanges()}. Past that, applying a proposal stops: nothing is applied, the proposal stays open, and
 the answer says when the next change opens. Asking, reading, proposing, undo and change history keep working. Plus has unlimited changes on
-one account, Pro and Agency on more. <a href="/#pricing">Plans</a>.</p>`}` : ""}
+one account, Pro and Agency on more. <a href="/#pricing">Plans</a>.</p>` : ""}
 <h3>"Search Console access isn't part of this Google connection"</h3>
 <p>The Search Console box was unticked on Google's sign-in screen, or you connected before the Search Console tools existed.
 The same message comes with a personal link: open it and Google adds Search Console to your connection, no reconnecting. The same goes for Google Ads.</p>
@@ -560,8 +535,8 @@ const commonQuestions = (app: string) => `<h3>Do I need a Google Ads developer t
 <h3>Does ${app} see my whole Google account?</h3>
 <p>No. It gets Google Ads access, your email address and, if you leave them ticked, Search Console, Google Analytics, Merchant Center and Tag Manager (changed only when you approve a proposal). Nothing else: no Gmail, Drive or calendar. Details in the <a href="/privacy">privacy policy</a>.</p>
 <h3>What does it cost?</h3>
-<p>${capOn() ? `Free on one Google Ads account, with ${FREE_TOOLS} and ${pubLimitShort()}. <a href="/#pricing">Plus</a> has ${pubUnlimited()} and the trend report on one account for ${PLUS_PRICE_LABEL}, Pro on up to ${PRO_ACCOUNTS} accounts for ${PRO_PRICE_LABEL}, Agency up to ${AGENCY_ACCOUNTS} for ${AGENCY_PRICE_LABEL}${agency75Clause()}.`
-  : `Free on one Google Ads account, with ${FREE_TOOLS} and ${pubLimitShort()}. <a href="/#pricing">Pro</a> covers up to ${PRO_ACCOUNTS} accounts for ${PRO_PRICE_LABEL}, Agency up to ${AGENCY_ACCOUNTS} for ${AGENCY_PRICE_LABEL}${agency75Clause()}.`}</p>`;
+<p>${capOn() ? `Free on one Google Ads account, with ${FREE_TOOLS} and ${freeChangesShort()}. <a href="/#pricing">Plus</a> has unlimited changes and the trend report on one account for ${PLUS_PRICE_LABEL}, Pro on up to ${PRO_ACCOUNTS} accounts for ${PRO_PRICE_LABEL}, Agency up to ${AGENCY_ACCOUNTS} for ${AGENCY_PRICE_LABEL}${agency75Clause()}.`
+  : `Free on one Google Ads account, with ${FREE_TOOLS} and ${freeChangesShort()}. <a href="/#pricing">Pro</a> covers up to ${PRO_ACCOUNTS} accounts for ${PRO_PRICE_LABEL}, Agency up to ${AGENCY_ACCOUNTS} for ${AGENCY_PRICE_LABEL}${agency75Clause()}.`}</p>`;
 
 /**
  * Use-case page for "claude google ads" / "google ads claude" / "google ads mcp server" (keyword data:
@@ -587,7 +562,7 @@ ${guideHero({
 and make the changes you approve. Camberstack is in Claude's connector directory, so it takes a few clicks and a Google sign-in. No developer token, no Google Cloud project.`,
   ctas: `<a class="btn btn-lg" href="https://claude.ai/directory/connectors/camberstack">Open in Claude's directory</a><a class="btn btn-lg btn-ghost" href="#setup">See the steps</a>`,
   note: `<p class="demo-note" id="demo"><strong>Try it on a demo account first.</strong> Once connected, ask <em>"Show me Camberstack's demo account"</em>: a sample
-plumbing business where you can try questions and proposals. Changes there never reach Google.</p>`,
+plumbing business where you can try questions, proposals and undo. Changes there never reach Google.</p>`,
   aside: demoWindow(),
 })}
 ${guideBody(`
@@ -625,12 +600,12 @@ ${guideTroubleshooting("Claude",
 <p>Google publishes an open-source Google Ads MCP server. As of September 2026 it is <strong>read-only</strong>, and you run it
 yourself: you need your own Google Ads API developer token, a Google Cloud project and an OAuth client. That suits developers
 who only want reporting. Camberstack is hosted, so you only sign in with Google, and it can <strong>make</strong> the changes
-you approve.</p>
+you approve, with undo.</p>
 
 <h2>Questions</h2>
 ${commonQuestions("Claude")}
 `)}
-${closer("Ask Claude about your Google Ads.", `Free for one account, with ${pubLimitShort()}.`,
+${closer("Ask Claude about your Google Ads.", `Free for one account, with ${freeChangesShort()} and undo.`,
   `<a class="btn btn-lg" href="https://claude.ai/directory/connectors/camberstack">Open in Claude's directory</a><a class="btn btn-lg btn-ghost" href="/#setup">Other AI apps</a>`)}
 `,
   });
@@ -691,7 +666,7 @@ and never looks at your account. Some first questions:</p>
 <li><em>"@Camberstack show me the demo account"</em>, to try it before using your real account.</li>
 </ul>
 <p>When you ask for a change, ChatGPT first shows what Camberstack proposes, then asks before it calls the tool that applies it.
-Approve in the chat and the change is made in Google Ads.
+Approve in the chat and the change is made in Google Ads; ask <em>"@Camberstack undo that"</em> to reverse it.
 It can change negatives, budgets, bids, targeting and conversion goals, and build paused campaigns: <a href="/#changes">the full list</a>
 and <a href="/tools">every tool</a>. In the phone app, the same @-mention works once you've set it up on the web.</p>
 ${OTHER_SERVICES}
@@ -708,12 +683,12 @@ ${guideTroubleshooting("ChatGPT",
 <p>No. The Google sign-in is Camberstack's, not ChatGPT's, and it shares only Google Ads, your email address and, if you leave them
 ticked, Search Console, Google Analytics, Merchant Center and Tag Manager (changed only when you approve a proposal). ChatGPT sees the answers Camberstack returns to the questions you ask, nothing else.</p>
 <h3>Does it need a paid Camberstack plan?</h3>
-<p>${capOn() ? `No. One Google Ads account is free with ${FREE_TOOLS} and ${pubLimit()}; <a href="/#pricing">Plus</a> has ${pubUnlimited()} and the trend report on one account, Pro on up to ${PRO_ACCOUNTS} accounts, and Agency up to ${AGENCY_ACCOUNTS}${agency75On() ? `, or Agency 75 up to ${AGENCY75_ACCOUNTS}` : ""}.`
+<p>${capOn() ? `No. One Google Ads account is free with ${FREE_TOOLS} and ${freeChanges()}; <a href="/#pricing">Plus</a> has unlimited changes and the trend report on one account, Pro on up to ${PRO_ACCOUNTS} accounts, and Agency up to ${AGENCY_ACCOUNTS}${agency75On() ? `, or Agency 75 up to ${AGENCY75_ACCOUNTS}` : ""}.`
   : `No. One Google Ads account is free with ${FREE_TOOLS}; <a href="/#pricing">Pro</a> is for managing up to ${PRO_ACCOUNTS}, and Agency up to ${AGENCY_ACCOUNTS}${agency75On() ? `, or Agency 75 up to ${AGENCY75_ACCOUNTS}` : ""}.`}</p>
 <h3>Using Claude too?</h3>
 <p>Camberstack is in Claude's connector directory as well: see <a href="/google-ads-claude">the Claude guide</a>.</p>
 `)}
-${closer("Ask ChatGPT about your Google Ads.", `Free for one account, with ${pubLimitShort()}.`,
+${closer("Ask ChatGPT about your Google Ads.", `Free for one account, with ${freeChangesShort()} and undo.`,
   `<a class="btn btn-lg" href="https://chatgpt.com/plugins/plugin_asdk_app_6ad5f787afc88191b997b629bbb30866">Open in ChatGPT's directory</a><a class="btn btn-lg btn-ghost" href="/google-ads-claude">Using Claude instead?</a>`)}
 `,
   });
@@ -723,7 +698,7 @@ ${closer("Ask ChatGPT about your Google Ads.", `Free for one account, with ${pub
 const CHATGPT_GUIDE_ALTERNATES = { en: "/google-ads-chatgpt", "pt-BR": "/pt/google-ads-chatgpt", "es-419": "/es/google-ads-chatgpt", "x-default": "/google-ads-chatgpt" };
 const CHATGPT_PLUGIN_URL = "https://chatgpt.com/plugins/plugin_asdk_app_6ad5f787afc88191b997b629bbb30866";
 /** "10 mudanças por mês" / "mudanças ilimitadas": freeChangesShort() in Portuguese. */
-const freeChangesShortPt = () => (daily() ? `${dailyCap()} solicitações por dia` : changeCap() ? `${changeCap()} mudanças por mês` : "mudanças ilimitadas");
+const freeChangesShortPt = () => (changeCap() ? `${changeCap()} mudanças por mês` : "mudanças ilimitadas");
 
 /**
  * Brazilian Portuguese copy of the ChatGPT guide (2026-11-15): the landing page of the Brazil ChatGPT Ads campaign
@@ -810,18 +785,18 @@ Merchant Center e Tag Manager.</p>
 deixar marcados, Search Console, Google Analytics, Merchant Center e Tag Manager (alterados só quando você aprova uma proposta).
 O ChatGPT vê apenas as respostas que o Camberstack devolve às suas perguntas.</p>
 <h3>Precisa de um plano pago?</h3>
-<p>Não. Uma conta do Google Ads é grátis, com todas as ferramentas${changeCap() || daily() ? ` e ${freeChangesShortPt()}` : ""}.
-Os <a href="/#pricing">planos pagos</a> liberam mais ${daily() ? "solicitações" : "mudanças"} e mais contas.</p>
+<p>Não. Uma conta do Google Ads é grátis, com todas as ferramentas${changeCap() ? ` e ${freeChangesShortPt()}` : ""}.
+Os <a href="/#pricing">planos pagos</a> liberam mais mudanças e mais contas.</p>
 <p class="muted"><a href="/google-ads-chatgpt" hreflang="en">Read this page in English</a></p>
 `)}
-${closer("Pergunte ao ChatGPT sobre seu Google Ads.", `Grátis para uma conta, com ${freeChangesShortPt()}.`,
+${closer("Pergunte ao ChatGPT sobre seu Google Ads.", `Grátis para uma conta, com ${freeChangesShortPt()} e desfazer.`,
   `<a class="btn btn-lg" href="${CHATGPT_PLUGIN_URL}">Abrir no diretório do ChatGPT</a><a class="btn btn-lg btn-ghost" href="#setup">Ver os passos</a>`)}
 `,
   });
 }
 
 /** "10 cambios al mes" / "cambios ilimitados": freeChangesShort() in Spanish. */
-const freeChangesShortEs = () => (daily() ? `${dailyCap()} solicitudes al día` : changeCap() ? `${changeCap()} cambios al mes` : "cambios ilimitados");
+const freeChangesShortEs = () => (changeCap() ? `${changeCap()} cambios al mes` : "cambios ilimitados");
 
 /**
  * Latin American Spanish copy of the ChatGPT guide (2026-11-17): the landing page of the Spanish Latin America ChatGPT
@@ -908,11 +883,11 @@ Merchant Center y Tag Manager.</p>
 dejas marcados, Search Console, Google Analytics, Merchant Center y Tag Manager (que solo se cambian cuando apruebas una propuesta).
 ChatGPT ve únicamente las respuestas que Camberstack devuelve a tus preguntas.</p>
 <h3>¿Necesito un plan de pago?</h3>
-<p>No. Una cuenta de Google Ads es gratis, con todas las herramientas${changeCap() || daily() ? ` y ${freeChangesShortEs()}` : ""}.
-Los <a href="/#pricing">planes de pago</a> desbloquean más ${daily() ? "solicitudes" : "cambios"} y más cuentas.</p>
+<p>No. Una cuenta de Google Ads es gratis, con todas las herramientas${changeCap() ? ` y ${freeChangesShortEs()}` : ""}.
+Los <a href="/#pricing">planes de pago</a> desbloquean más cambios y más cuentas.</p>
 <p class="muted"><a href="/google-ads-chatgpt" hreflang="en">Read this page in English</a></p>
 `)}
-${closer("Pregúntale a ChatGPT sobre tu Google Ads.", `Gratis para una cuenta, con ${freeChangesShortEs()}.`,
+${closer("Pregúntale a ChatGPT sobre tu Google Ads.", `Gratis para una cuenta, con ${freeChangesShortEs()} y deshacer.`,
   `<a class="btn btn-lg" href="${CHATGPT_PLUGIN_URL}">Abrir en el directorio de ChatGPT</a><a class="btn btn-lg btn-ghost" href="#setup">Ver los pasos</a>`)}
 `,
   });
@@ -1005,7 +980,7 @@ The same connection reads <a href="/google-analytics-mcp">Google Analytics 4</a>
 
 <h2>Questions</h2>
 <h3>What does it cost?</h3>
-<p>${serviceCost("Search Console", ", for any number of sites")}</p>
+<p>${serviceCost("Search Console", ", and it doesn't use up a plan's Google Ads accounts")}</p>
 <h3>Which Search Console permission do I need?</h3>
 <p>Any user of the property can read its performance data. Only the sites your Google login can see in Search Console are listed.</p>
 <h3>Do you store my search data?</h3>
@@ -1212,7 +1187,7 @@ other two ends of the same tracking.</p>
 
 <h2>Questions</h2>
 <h3>What does it cost?</h3>
-<p>${serviceCost("Tag Manager", ", for any number of containers")}</p>
+<p>${serviceCost("Tag Manager")}</p>
 <h3>Which Tag Manager permission do I need?</h3>
 <p>Read access to a container is enough to check it. Adding, pausing or deleting tags needs Edit, and publishing needs Publish.
 Creating or deleting a container needs administrator access to the Tag Manager account.</p>
@@ -1311,13 +1286,13 @@ to use the Google Analytics tools: every one of them works on your real properti
 <code>pipx</code>, or deployed to your own Cloud Run: it needs a Google Cloud project with the Analytics Admin and Data APIs
 enabled, and your own OAuth client or credentials. It reads reports, and can create key events, custom dimensions and annotations once
 you turn writes on. That suits a developer on one laptop. Camberstack is hosted, so you only sign in with Google, it works the
-same in Claude on the web, on your phone and in ChatGPT, and every change is a proposal you approve. It also reads
+same in Claude on the web, on your phone and in ChatGPT, and every change is a proposal you approve, with undo. It also reads
 your Google Ads, <a href="/google-search-console-mcp">Search Console</a>, <a href="/google-merchant-center-mcp">Merchant Center</a> and <a href="/google-tag-manager-mcp">Tag Manager</a>
 through the same connection.</p>
 
 <h2>Questions</h2>
 <h3>What does it cost?</h3>
-<p>${serviceCost("Google Analytics", ", for any number of properties")}</p>
+<p>${serviceCost("Google Analytics")}</p>
 <h3>Which Google Analytics permission do I need?</h3>
 <p>Viewer access to a property is enough to read it. Marking key events needs Marketer or Editor; linking Google Ads needs admin
 access to both. Only the properties your Google login can see are listed.</p>
@@ -1522,7 +1497,7 @@ building a campaign all still happen in Google Ads by hand.</p>
 Meta says its tools are still rolling out, so check <a href="https://developers.facebook.com/documentation/ads-commerce/ads-ai-connectors/ads-mcp-server/ads-mcp-server-overview">its documentation</a> for what your account has.</p>
 <h3>Why does Camberstack charge for Google if Meta's is free?</h3>
 <p>Because Google doesn't host one. Someone has to run the server, hold Google's API access and keep it working as the API changes.
-One Google Ads account is free; paying covers ${capOn() ? (daily() ? "unlimited requests and " : "unlimited changes and ") : ""}more accounts.</p>
+One Google Ads account is free; paying covers ${capOn() ? "unlimited changes and " : ""}more accounts.</p>
 <h3>Is Camberstack affiliated with Google, Meta or TikTok?</h3>
 <p>No. Camberstack is independent, and connects to Google services only.</p>
 `)}
@@ -1643,15 +1618,14 @@ changes there never reach Google, and it doesn't count toward your plan. Ask <em
 
 <h2 id="plans">Plans and limits</h2>
 <table><tr><th>Plan</th><th>Covers</th></tr>
-<tr><td>Free</td><td>${cap(FREE_TOOLS)}, ${pubLimit()}, on 1 Google Ads account. No card.</td></tr>
-${!capOn() ? "" : `<tr><td>Plus, ${PLUS_PRICE_LABEL}</td><td>${cap(pubLifts())}, on 1 Google Ads account. Cancel any time.</td></tr>
-`}<tr><td>Pro, ${PRO_PRICE_LABEL}</td><td>${(capOn() ? cap(pubLifts()) : "The same")}, on up to ${PRO_ACCOUNTS} Google Ads accounts. Cancel any time.</td></tr>
-<tr><td>Agency, ${AGENCY_PRICE_LABEL}</td><td>${(capOn() ? cap(pubLifts()) : "The same")}, on up to ${AGENCY_ACCOUNTS} Google Ads accounts. Cancel any time; switching from Pro is prorated.</td></tr>${agency75On() ? `
-<tr><td>Agency 75, ${AGENCY75_PRICE_LABEL}</td><td>${(capOn() ? cap(pubLifts()) : "The same")}, on up to ${AGENCY75_ACCOUNTS} Google Ads accounts. Cancel any time; switching from Agency is prorated.</td></tr>` : ""}</table>
+<tr><td>Free</td><td>${cap(FREE_TOOLS)}, ${freeChanges()}, on 1 Google Ads account. No card.</td></tr>
+${!capOn() ? "" : `<tr><td>Plus, ${PLUS_PRICE_LABEL}</td><td>Unlimited applied changes, on 1 Google Ads account. Cancel any time.</td></tr>
+`}<tr><td>Pro, ${PRO_PRICE_LABEL}</td><td>${(capOn() ? "Unlimited applied changes" : "The same")}, on up to ${PRO_ACCOUNTS} Google Ads accounts. Cancel any time.</td></tr>
+<tr><td>Agency, ${AGENCY_PRICE_LABEL}</td><td>${(capOn() ? "Unlimited applied changes" : "The same")}, on up to ${AGENCY_ACCOUNTS} Google Ads accounts. Cancel any time; switching from Pro is prorated.</td></tr>${agency75On() ? `
+<tr><td>Agency 75, ${AGENCY75_PRICE_LABEL}</td><td>${(capOn() ? "Unlimited applied changes" : "The same")}, on up to ${AGENCY75_ACCOUNTS} Google Ads accounts. Cancel any time; switching from Agency is prorated.</td></tr>` : ""}</table>
 <p>An account counts when you use Camberstack on it; it stops counting ${ACCOUNT_WINDOW_DAYS} days after its last use. Manager (MCC) accounts and the demo don't count.
 Using one more account than your plan covers returns a <code>plan_limit</code> error listing the accounts in use, when one frees up, and, on Free,
-a personal upgrade link valid for 7 days.${daily() ? ` On Free, a read or change past ${dailyCap()} requests in a UTC day returns a <code>daily_limit</code> result with the time it resets.
-${REQUEST_DEFINITION}` : changeCap() ? ` On Free, applying a proposal once ${changeCap()} have been applied in the last ${ACCOUNT_WINDOW_DAYS} days
+a personal upgrade link valid for 7 days.${changeCap() ? ` On Free, applying a proposal once ${changeCap()} have been applied in the last ${ACCOUNT_WINDOW_DAYS} days
 returns a <code>change_limit</code> result with the date the next one opens; nothing is applied and the proposal stays open. Each change in a
 proposal counts (one of 5 edits uses 5), and a proposal that doesn't fit in what's left stops whole, never in part, saying how many are left.
 Undo, the demo and a Tag Manager publish don't count.` : ""} Undo, change history and billing are never limited. Ask <em>"What plan am I on?"</em> to see your usage.</p>
@@ -1807,9 +1781,9 @@ None of your Google Ads, Search Console, Google Analytics, Merchant Center or Ta
  * may link to (its guidelines allow "an informational page describing available plans", not a page that "explicitly
  * initiates the process to upgrade"; the homepage #pricing has upgrade buttons). Follows the change cap (FREE_CHANGE_CAP).
  */
-export function plansPage(baseUrl: string, changesCohort = false): string {
-  const free = `<p>${cap(FREE_TOOLS)}, with ${pubLimit()}, on <strong>1 Google Ads account</strong> at a time; another opens
-once it has gone ${ACCOUNT_WINDOW_DAYS} days unused. Search Console, Google Analytics and Tag Manager are included, for any number of sites, properties and containers${!capOn() ? "" : daily() ? "; Search Console never counts toward the daily requests" : "; their applied changes count toward the same allowance"}. Merchant Center is included on 1 Merchant Center account.</p>${changesCohort || !legacyFree() ? "" : `\n<p class="muted small">${legacyFree()}</p>`}`;
+export function plansPage(baseUrl: string): string {
+  const free = `<p>${cap(FREE_TOOLS)}, with ${freeChanges()} and undo, on <strong>1 Google Ads account</strong> at a time; another opens
+once it has gone ${ACCOUNT_WINDOW_DAYS} days unused. Search Console, Google Analytics and Tag Manager are included and don't use up the Google Ads account${capOn() ? "; their applied changes count toward the same allowance" : ""}. Merchant Center is included too, on 1 Merchant Center account.</p>`;
   const all = paidCovers();
   return layout({
     baseUrl, path: "/plans",
@@ -1819,9 +1793,8 @@ once it has gone ${ACCOUNT_WINDOW_DAYS} days unused. Search Console, Google Anal
 <h1>Plans</h1>
 <h2>Free · $0</h2>
 ${free}
-${changesCohort ? `<p><strong>Your Free plan, from when you joined:</strong> ${freeChanges()}, reading never limited.</p>
-` : ""}${!capOn() ? "" : `<h2>Plus · ${PLUS_PRICE_LABEL}</h2>
-<p>${cap(pubLifts())}, on <strong>1 Google Ads account</strong>. Cancel any time.</p>
+${!capOn() ? "" : `<h2>Plus · ${PLUS_PRICE_LABEL}</h2>
+<p>Unlimited applied changes, on <strong>1 Google Ads account</strong>. Cancel any time.</p>
 `}<h2>Pro · ${PRO_PRICE_LABEL}</h2>
 <p>${all} <strong>up to ${PRO_ACCOUNTS} Google Ads accounts</strong>. Cancel any time.</p>
 <h2>Agency · ${AGENCY_PRICE_LABEL}</h2>
@@ -1829,7 +1802,8 @@ ${changesCohort ? `<p><strong>Your Free plan, from when you joined:</strong> ${f
 <h2>Agency 75 · ${AGENCY75_PRICE_LABEL}</h2>
 <p>${all} <strong>up to ${AGENCY75_ACCOUNTS} Google Ads accounts</strong>. Cancel any time.</p>` : ""}
 <h2>On every plan</h2>
-<p>Nothing changes until you approve the proposal, and change history always works. Plans count Google Ads accounts used in the last ${ACCOUNT_WINDOW_DAYS} days; manager (MCC) accounts and the demo account never count.</p>
+<p>Nothing changes until you approve the proposal, applied changes can be undone apart from the few Google can't reverse, which warn you first, and undo and change history always
+work. Plans count Google Ads accounts used in the last ${ACCOUNT_WINDOW_DAYS} days; manager (MCC) accounts and the demo account never count.</p>
 <p class="muted">Your current plan is on your account page at camberstack.io/account.</p>
 </div>`,
   });
@@ -2045,7 +2019,7 @@ export function llmsTxt(baseUrl: string, tools: ToolDoc[]): string {
 - Merchant Center (optional): account and product issues, Shopping and free-listing reports, disapproved products joined with their ad spend; approved changes override product attributes (price, GTIN, title, …) through Camberstack's own supplemental source, exclude or include products, add Camberstack's own products, and link Merchant Center to Google Ads. The feed itself is never edited.
 - Tag Manager (optional): web containers, each container's tags and triggers with tracking problems (Ads conversion tag on every page, no Conversion Linker, tags that never fire, Universal Analytics), and what's unpublished; approved changes add a Google tag, Google Ads conversion tag, GA4 event tag or Conversion Linker, pause, unpause or delete tags, create or delete a container, and publish.
 - Demo: account 000-000-0001 is a sample business (sample data) anyone can try every tool on; changes there never touch Google. Logins with no Google Ads access get it automatically.
-- Pricing: ${`Free plan covers 1 Google Ads account (${FREE_TOOLS}, ${pubLimit()}).${capOn() ? ` Plus ${PLUS_PRICE_LABEL} has ${daily() ? "no daily limit" : "unlimited applied changes"} and ${TREND_REPORT} on 1 Google Ads account.` : ""}`} Pro ${PRO_PRICE_LABEL} covers up to ${PRO_ACCOUNTS}; Agency ${AGENCY_PRICE_LABEL} up to ${AGENCY_ACCOUNTS}${agency75On() ? `; Agency 75 ${AGENCY75_PRICE_LABEL} up to ${AGENCY75_ACCOUNTS}` : ""}. Accounts are counted as those used in the last ${ACCOUNT_WINDOW_DAYS} days, with no switching in between; manager (MCC) and demo accounts don't count.
+- Pricing: ${`Free plan covers 1 Google Ads account (${FREE_TOOLS}, ${freeChanges()}).${capOn() ? ` Plus ${PLUS_PRICE_LABEL} has unlimited applied changes and ${TREND_REPORT} on 1 Google Ads account.` : ""}`} Pro ${PRO_PRICE_LABEL} covers up to ${PRO_ACCOUNTS}; Agency ${AGENCY_PRICE_LABEL} up to ${AGENCY_ACCOUNTS}${agency75On() ? `; Agency 75 ${AGENCY75_PRICE_LABEL} up to ${AGENCY75_ACCOUNTS}` : ""}. Accounts are counted as those used in the last ${ACCOUNT_WINDOW_DAYS} days, with no switching in between; manager (MCC) and demo accounts don't count. Undo is always free.
 - [Documentation](${baseUrl}/docs)
 - [Setup](${baseUrl}/#setup)
 - [Pricing](${baseUrl}/#pricing)

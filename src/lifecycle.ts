@@ -47,7 +47,7 @@ import express, { type Express } from "express";
 import type { DB } from "./db.js";
 import { now } from "./db.js";
 import { deriveKey, safeEqual, sign } from "./crypto.js";
-import { ACCOUNT_WINDOW_DAYS, DAILY_LIMIT_PREFIX, dailyCap, freeDaily, freeModel, type FreeModel, AGENCY_ACCOUNTS, AGENCY_PRICE_LABEL, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, agency75On, planAccounts, planPrice, CHANGE_LIMIT_PREFIX, FREE_TOOLS, PLAN_LIMIT_PREFIX, PLUS_PRICE_LABEL, changeCap, freeChanges, freeChangesShort, PRO_ACCOUNTS, PRO_PRICE_LABEL, PLUS_ACCOUNTS, dateLabel, payingSql, planLabel } from "./plans.js";
+import { ACCOUNT_WINDOW_DAYS, AGENCY_ACCOUNTS, AGENCY_PRICE_LABEL, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, agency75On, planAccounts, planPrice, CHANGE_LIMIT_PREFIX, FREE_TOOLS, PLAN_LIMIT_PREFIX, PLUS_PRICE_LABEL, changeCap, freeChanges, freeChangesShort, PRO_ACCOUNTS, PRO_PRICE_LABEL, PLUS_ACCOUNTS, dateLabel, payingSql, planLabel } from "./plans.js";
 import { DEMO_CID } from "./demo.js";
 import { capCounted } from "./session.js";
 import { DEMO_MERCHANT } from "./merchant.js";
@@ -102,14 +102,14 @@ const DAY_HOURS = { from: 8, to: 21 };
 const QUIET = 3600;
 /** How often server.ts runs run(), in ms. */
 export const RUN_EVERY = 5 * 60_000;
-const UPGRADE = new Set(["limit_reached", "paid_limit", "change_limit", "daily_limit"]);
+const UPGRADE = new Set(["limit_reached", "paid_limit", "change_limit"]);
 /** No lifecycle email within this many days of another email (transactional ones aside). */
 const GAP_DAYS = 3;
 /** check_in waits this long after an upgrade email. */
 const CHECK_IN_AFTER_SALES_DAYS = 7;
 /** Kinds that pitch a plan: the four upgrade emails, and the operator's personal notes about a limit (gaql-reliability outreach). */
-const SALES_SQL = "(kind IN ('limit_reached','switch_wanted','change_limit','daily_limit','paid_limit') OR kind LIKE 'outreach:%')";
-const PRIORITY: Record<string, number> = { limit_reached: 0, paid_limit: 0, change_limit: 0, daily_limit: 0, first_steps: 1, check_in: 2 };
+const SALES_SQL = "(kind IN ('limit_reached','switch_wanted','change_limit','paid_limit') OR kind LIKE 'outreach:%')";
+const PRIORITY: Record<string, number> = { limit_reached: 0, paid_limit: 0, change_limit: 0, first_steps: 1, check_in: 2 };
 /** For users whose Google Ads time zone we never saw: 9am Central is 10 Eastern, 7 Pacific. */
 const FALLBACK_TZ = "America/Chicago";
 
@@ -118,7 +118,7 @@ function localHour(at: Date, tz: string | null | undefined): number {
   const fmt = (zone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", hourCycle: "h23" }).format(at));
   try { return fmt(tz || FALLBACK_TZ); } catch { return fmt(FALLBACK_TZ); }
 }
-type Kind = "first_steps" | "limit_reached" | "paid_limit" | "change_limit" | "daily_limit" | "check_in" | "welcome" | "pro_welcome" | "cancel_feedback" | `plan_switch:${string}`;
+type Kind = "first_steps" | "limit_reached" | "paid_limit" | "change_limit" | "check_in" | "welcome" | "pro_welcome" | "cancel_feedback" | `plan_switch:${string}`;
 /** welcome shipped at this time (2026-10-14); everyone who signed up before it never gets one. */
 const WELCOME_SINCE = 1792001873;
 /** A welcome that hasn't gone out a day after signup (mail down that long) is dropped, not sent late. */
@@ -208,9 +208,6 @@ export class Lifecycle {
       if (!cap || used.length < cap) return [];
       return [{ ...u, opens: new Date((used[used.length - cap]! + ACCOUNT_WINDOW_DAYS * DAY) * 1000).toISOString().slice(0, 10) }];
     });
-    // Stopped by the daily request cap (session.ts checkDailyCap; DAILY-CAP.md), the last stop an hour to 30 days ago, once
-    // per user. Only users still on Free and in the daily cohort: `eligible` is Free, and only they ever get the stop.
-    const daily = dailyCap() ? lastStops<object>(DAILY_LIMIT_PREFIX, { where: `${eligible} AND ${notSent("daily_limit")}` }) : [];
     // A paying Plus or Pro user refused another Ads account on that plan (the refusal names it: "; Pro covers 5 at a time"),
     // so a refusal from before they upgraded doesn't count. Comps have no stripe_sub; Agency 75 has no plan above it.
     const paid = lastStops<{ plan: string }>(PLAN_LIMIT_PREFIX, { cols: ", u.plan",
@@ -248,7 +245,6 @@ export class Lifecycle {
         opens: /opens (?:on )?(\d{4}-\d{2}-\d{2})/.exec(u.error)?.[1] })),
       ...atCap.filter(okNow).map((u) => ({ kind: "change_limit" as const, id: u.id, email: u.email, days: 0, opens: u.opens,
         afterAccountEmail: accountEmailed.has(u.id), stopped: this.stoppedProposal(u.id, u.error) })),
-      ...daily.filter(okNow).map((u) => ({ kind: "daily_limit" as const, id: u.id, email: u.email, days: 0 })),
       ...checkIn.filter(ok).map((u) => ({ kind: "check_in" as const, id: u.id, email: u.email, days: 0 })),
     ];
     return spaced(due, lastEmail, lastSales, t);
@@ -271,19 +267,12 @@ export class Lifecycle {
     return this.deliver(this.due(userId), (u) => this.render(u));
   }
 
-  /** Which Free limit a user is on (plans.ts freeModel), for the emails that describe it. */
-  private modelOf(userId: string): FreeModel {
-    const r = this.d.db.prepare("SELECT created_at FROM users WHERE id = ?").get(userId) as { created_at: number } | undefined;
-    return r ? freeModel(r.created_at) : "changes";
-  }
-
   private render(u: Due): { subject: string; text: string; html: string } {
     return u.kind === "first_steps" ? (u.noAds ? noAdsAccount(u.days) : firstSteps(u.days))
-      : u.kind === "limit_reached" ? limitReached(this.d.baseUrl, this.d.upgradeLink(u.id), u.opens, this.modelOf(u.id))
+      : u.kind === "limit_reached" ? limitReached(this.d.baseUrl, this.d.upgradeLink(u.id), u.opens)
       : u.kind === "paid_limit" ? paidLimit(this.d.baseUrl, u.plan === "agency" ? "agency" : u.plan === "pro" ? "pro" : "plus",
         u.plan === "agency" ? this.d.agency75Link?.(u.id) ?? null : u.plan === "pro" ? this.d.agencyLink?.(u.id) ?? null : this.d.upgradeLink(u.id), u.opens)
-      : u.kind === "change_limit" ? changeLimit(this.d.baseUrl, this.d.plusLink?.(u.id) ?? null, this.d.upgradeLink(u.id), u.opens, u.afterAccountEmail, u.stopped)
-      : u.kind === "daily_limit" ? dailyLimit(this.d.baseUrl, this.d.plusLink?.(u.id) ?? null, this.d.upgradeLink(u.id)) : checkInEmail();
+      : u.kind === "change_limit" ? changeLimit(this.d.baseUrl, this.d.plusLink?.(u.id) ?? null, this.d.upgradeLink(u.id), u.opens, u.afterAccountEmail, u.stopped) : checkInEmail();
   }
 
   /**
@@ -322,10 +311,10 @@ export class Lifecycle {
         AND NOT EXISTS (SELECT 1 FROM email_log e WHERE e.user_id = u.id AND e.kind = 'cancel_feedback')`)
       .all(now() - DAY) as { id: string; email: string; plan: string; sub_period_end: number | null }[])
       .filter((u) => !this.d.internalEmails.has(u.email.toLowerCase())) : [];
-    return await this.deliver(fresh.map((u) => ({ ...u, kind: "welcome" as const, days: 0 })), (u) => welcome(this.d.baseUrl, this.modelOf(u.id)))
+    return await this.deliver(fresh.map((u) => ({ ...u, kind: "welcome" as const, days: 0 })), () => welcome(this.d.baseUrl))
       + await this.deliver(cancelling.map((u) => ({ ...u, kind: "cancel_feedback" as const, days: 0 })),
         (u) => cancelFeedback(this.d.baseUrl, u.plan, u.sub_period_end, this.d.cancelLinks!(u.id)))
-      + await this.deliver(pros.map((u) => ({ ...u, kind: "pro_welcome" as const, days: 0 })), (u) => proWelcome(this.d.baseUrl, u.plan, this.modelOf(u.id)))
+      + await this.deliver(pros.map((u) => ({ ...u, kind: "pro_welcome" as const, days: 0 })), (u) => proWelcome(this.d.baseUrl, u.plan))
       + await this.deliver(switched.map((u) => ({ ...u, kind: `plan_switch:${u.plan}` as const, days: 0 })),
         (u) => planSwitch(this.d.baseUrl, u.src.split(">")[0]!, u.plan));
   }
@@ -391,10 +380,8 @@ export class Lifecycle {
     await this.send(to, firstSteps(3), "preview");
     await this.send(to, limitReached(this.d.baseUrl, `${this.d.baseUrl}/account?upgrade=1`, "2026-11-13"), "preview");
     await this.send(to, changeLimit(this.d.baseUrl, `${this.d.baseUrl}/account?upgrade=plus`, `${this.d.baseUrl}/account?upgrade=1`, "2026-12-02"), "preview");
-    if (dailyCap()) await this.send(to, dailyLimit(this.d.baseUrl, `${this.d.baseUrl}/account?upgrade=plus`, `${this.d.baseUrl}/account?upgrade=1`), "preview");
     await this.send(to, checkInEmail(), "preview");
     await this.send(to, welcome(this.d.baseUrl), "preview");
-    if (dailyCap()) await this.send(to, welcome(this.d.baseUrl, "daily"), "preview");
     await this.send(to, proWelcome(this.d.baseUrl, "pro"), "preview");
     await this.send(to, proWelcome(this.d.baseUrl, "plus"), "preview");
     await this.send(to, planSwitch(this.d.baseUrl, "pro", "agency"), "preview");
@@ -500,14 +487,14 @@ Camberstack`,
 /** "November 13" for a YYYY-MM-DD the tool named, read in UTC so it's the same day; nothing without one. */
 const whenLabel = (opens?: string) => opens && dateLabel(Date.parse(`${opens}T12:00:00Z`) / 1000);
 
-function limitReached(base: string, upgrade: string | null, opens?: string, model: FreeModel = "changes") {
+function limitReached(base: string, upgrade: string | null, opens?: string) {
   // "November 13": the date the refusal named, in words. UTC so it's the same day the tool said.
   const when = whenLabel(opens);
   const stopped = `Camberstack stopped when you tried it on another Google Ads account. The Free plan covers one account at a time, `
     + `and another opens once your current one has gone ${ACCOUNT_WINDOW_DAYS} days unused${when ? `: on ${when}, if you don't use it before then` : ""}.`;
   const pro = `If you're working on more than one account, Camberstack Pro covers up to ${PRO_ACCOUNTS} accounts, for ${PRO_PRICE_LABEL}, `
     + `${agency75On() ? "" : "and "}Agency up to ${AGENCY_ACCOUNTS}, for ${AGENCY_PRICE_LABEL}${agency75On() ? `, and Agency 75 up to ${AGENCY75_ACCOUNTS}, for ${AGENCY75_PRICE_LABEL}` : ""}; cancel any time.`;
-  const free = `On Free, ${FREE_TOOLS} and ${model === "daily" ? freeDaily() : freeChangesShort()} keep working on your active account, and undo and history always work.`;
+  const free = `On Free, ${FREE_TOOLS} and ${freeChangesShort()} keep working on your active account, and undo and history always work.`;
   return upgradeEmail({ subject: "Using Camberstack on more than one Google Ads account", stopped, pitch: pro, link: upgrade, cta: "Upgrade to Pro", free, base });
 }
 
@@ -565,37 +552,6 @@ Camberstack`,
   };
 }
 
-/**
- * The daily request cap stopped a read or change (DAILY-CAP.md). Factual: what Free includes, what Plus lifts, and that it
- * reset. Never names the AI app (the ChatGPT rules) and carries no Google Ads data (it goes through Resend).
- */
-export function dailyLimit(base: string, plus: string | null, upgrade: string | null) {
-  const head = `Your AI used all ${dailyCap()} of Free's requests for the day in Camberstack, so its next one was stopped.`;
-  const pitch = plus
-    ? `Plus has no daily limit on one Google Ads account, for ${PLUS_PRICE_LABEL}. Cancel any time.`
-    : `Pro has no daily limit, on up to ${PRO_ACCOUNTS} Google Ads accounts, for ${PRO_PRICE_LABEL}. Cancel any time.`;
-  const cta = plus ? "Get Plus" : "Upgrade to Pro";
-  const link = plus ?? upgrade;
-  const wait = "Or carry on tomorrow: it resets at midnight UTC. Questions? Just reply.";
-  return {
-    subject: "Your AI hit Camberstack's daily limit",
-    text: `Hi,
-
-${head}
-
-${pitch}
-${link ? `${link}\n(personal link, valid for 7 days)` : `${base}/account?upgrade=1`}
-
-${wait}
-
-Adam
-Camberstack`,
-    html: wrap(p("Hi,") + p(head) + p(pitch)
-      + `<p style="margin:0 0 18px"><a href="${link ?? `${base}/account?upgrade=1`}" style="display:inline-block;background:#1f5f4a;color:#fff;text-decoration:none;padding:11px 18px;border-radius:8px;font-weight:600">${cta}</a></p>`
-      + p(wait) + p("Adam<br>Camberstack")),
-  };
-}
-
 /** Plain on purpose: it should read like Adam wrote it, and replies go straight to him. Never says how many users there are. */
 function checkInEmail() {
   const qs = ["How did you find Camberstack?", "Was there anything that got in your way, or that you wished it could do?"];
@@ -621,11 +577,9 @@ camberstack.io`,
 }
 
 /** Transactional: right after signup. Doesn't name Google Ads as connected: someone can sign up with only Search Console. */
-function welcome(base: string, model: FreeModel = "changes") {
+function welcome(base: string) {
   const ask = "How did each of my Google Ads campaigns do last month?";
-  const plans = model === "daily"
-    ? `Free covers one Google Ads account, with ${freeDaily()} (Search Console never counts, and today is unlimited); Plus (${PLUS_PRICE_LABEL}) has no daily limit on it, Pro (${PRO_PRICE_LABEL}) on up to ${PRO_ACCOUNTS} accounts, ${agency75On() ? "" : "and "}Agency (${AGENCY_PRICE_LABEL}) up to ${AGENCY_ACCOUNTS}${agency75On() ? `, and Agency 75 (${AGENCY75_PRICE_LABEL}) up to ${AGENCY75_ACCOUNTS}` : ""}.`
-    : changeCap()
+  const plans = changeCap()
     ? `Free covers one Google Ads account, with ${freeChanges()}; Plus (${PLUS_PRICE_LABEL}) has unlimited changes on it, Pro (${PRO_PRICE_LABEL}) on up to ${PRO_ACCOUNTS} accounts, ${agency75On() ? "" : "and "}Agency (${AGENCY_PRICE_LABEL}) up to ${AGENCY_ACCOUNTS}${agency75On() ? `, and Agency 75 (${AGENCY75_PRICE_LABEL}) up to ${AGENCY75_ACCOUNTS}` : ""}.`
     : `Free covers one Google Ads account; Pro (${PRO_PRICE_LABEL}) covers up to ${PRO_ACCOUNTS}, ${agency75On() ? "" : "and "}Agency (${AGENCY_PRICE_LABEL}) up to ${AGENCY_ACCOUNTS}${agency75On() ? `, and Agency 75 (${AGENCY75_PRICE_LABEL}) up to ${AGENCY75_ACCOUNTS}` : ""}.`;
   return {
@@ -682,8 +636,8 @@ Camberstack`,
 }
 
 /** Plus adds changes, not accounts: unlimited applied changes on the one account. */
-function plusWelcome(base: string, model: FreeModel = "changes") {
-  const adds = `${model === "daily" ? `no daily limit on one Google Ads account (Free stops at ${freeDaily()})` : `unlimited applied changes on one Google Ads account${changeCap() ? ` (Free stops at ${changeCap()} every ${ACCOUNT_WINDOW_DAYS} days)` : ""}`}, and the trend report: ask what changed lately, and it shows which campaigns moved, on what day, and what was changed around then. `
+function plusWelcome(base: string) {
+  const adds = `unlimited applied changes on one Google Ads account${changeCap() ? ` (Free stops at ${changeCap()} every 30 days)` : ""}, and the trend report: ask what changed lately, and it shows which campaigns moved, on what day, and what was changed around then. `
     + "Nothing else changes: every proposal still waits for your approval.";
   const billing = `${PLUS_PRICE_LABEL}, renewing monthly. You can see invoices, change your card, move to Pro for more accounts or cancel any time from`;
   return paidWelcome({ base, name: "Plus", adds, addsHtml: adds,
@@ -694,8 +648,8 @@ function plusWelcome(base: string, model: FreeModel = "changes") {
  * The welcome for a new subscriber, on the plan they bought (Pro or Agency; the kind stays pro_welcome for both).
  * Transactional: confirms the upgrade. Billing changes and cancelling live on /account (Stripe's portal), receipts come from Stripe.
  */
-function proWelcome(base: string, plan: string, model: FreeModel = "changes") {
-  if (plan === "plus") return plusWelcome(base, model);
+function proWelcome(base: string, plan: string) {
+  if (plan === "plus") return plusWelcome(base);
   const ask = "List my Google Ads accounts";
   const p = plan === "agency" || plan === "agency75" ? plan : "pro";
   const [name, accounts, price] = [planLabel(p), planAccounts(p), planPrice(p)];

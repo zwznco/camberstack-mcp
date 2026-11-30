@@ -16,7 +16,7 @@ import { SC_TARGET } from "./search-console-changes.js";
 import { now } from "./db.js";
 import { CHANGES_COUNTED_FROM, capCounted } from "./session.js";
 import { ADS_SCOPE, ANALYTICS_EDIT_SCOPE, ANALYTICS_SCOPE, MERCHANT_SCOPE, SEARCH_CONSOLE_READONLY_SCOPE, SEARCH_CONSOLE_SCOPE, TAG_MANAGER_SCOPES } from "./google.js";
-import { ACCOUNT_WINDOW_DAYS, AGENCY_PRICE_LABEL, AGENCY75_PRICE_LABEL, SERVICE_LABELS, listedServices, CHANGE_LIMIT_PREFIX, PLAN_LIMIT_PREFIX, PLUS_PRICE_LABEL, changeCap, changeCapFrom, DAILY_LIMIT_PREFIX, dailyCap, dailyCapFrom, freeModel, PRO_PRICE_LABEL, SWITCH_NOTICE_PREFIX, payingSql } from "./plans.js";
+import { ACCOUNT_WINDOW_DAYS, AGENCY_PRICE_LABEL, AGENCY75_PRICE_LABEL, SERVICE_LABELS, listedServices, CHANGE_LIMIT_PREFIX, PLAN_LIMIT_PREFIX, PLUS_PRICE_LABEL, changeCap, changeCapFrom, PRO_PRICE_LABEL, SWITCH_NOTICE_PREFIX, payingSql } from "./plans.js";
 
 /** SQL: the client `cl` (a clients row) is ChatGPT's, by its redirect URIs. */
 const CHATGPT_CLIENT = "EXISTS (SELECT 1 FROM json_each(cl.info, '$.redirect_uris') WHERE value LIKE 'https://chatgpt.com/%')";
@@ -107,10 +107,8 @@ export function capUsage(db: DB, exclude: string[], t = Math.floor(Date.now() / 
   const cap = changeCap();
   if (!cap) return [];
   const from = changeCapFrom(), win = ACCOUNT_WINDOW_DAYS * 86400, ex = new Set(exclude.map((e) => e.toLowerCase()));
-  // The daily cohort has no change cap (DAILY-CAP.md): its approvals aren't change counts.
-  const users = (db.prepare(`SELECT id, email, plan, coalesce(stripe_sub, '') != '' paying, plan_reset_at, last_seen_at, created_at FROM users`).all() as
-    { id: string; email: string; plan: string; paying: number; plan_reset_at: number | null; last_seen_at: number | null; created_at: number }[])
-    .filter((u) => !ex.has(u.email.toLowerCase()) && freeModel(u.created_at) === "changes");
+  const users = (db.prepare(`SELECT id, email, plan, coalesce(stripe_sub, '') != '' paying, plan_reset_at, last_seen_at FROM users`).all() as
+    { id: string; email: string; plan: string; paying: number; plan_reset_at: number | null; last_seen_at: number | null }[]).filter((u) => !ex.has(u.email.toLowerCase()));
   const stops = db.prepare(`SELECT count(*) n, max(at) last FROM tool_calls WHERE user_id = ? AND error LIKE '${CHANGE_LIMIT_PREFIX}%' AND at >= ?`);
   const mailed = db.prepare(`SELECT sent_at FROM email_log WHERE user_id = ? AND kind = 'change_limit'`);
   const gpt = db.prepare(`SELECT 1 FROM tool_calls c JOIN clients cl ON cl.client_id = c.client_id WHERE c.user_id = ?
@@ -127,32 +125,6 @@ export function capUsage(db: DB, exclude: string[], t = Math.floor(Date.now() / 
       stops: st.n, lastStop: st.last, emailed: (mailed.get(u.id) as { sent_at: number } | undefined)?.sent_at ?? null, lastSeen: u.last_seen_at });
   }
   return rows.sort((a, b) => Number(b.atCap) - Number(a.atCap) || b.stops - a.stops || b.used - a.used);
-}
-
-/** A Free user in the daily cohort stopped by the daily request cap (DAILY-CAP.md), for the admin's Cap tab. */
-export interface DailyCapRow { id: string; email: string; plan: string; paying: boolean; chatgpt: boolean; stopsToday: number; stops: number;
-  lastStop: number | null; emailed: number | null; paidAfter: boolean; lastSeen: number | null }
-
-/** The daily cap's cohort (signups since FREE_DAILY_CAP_FROM, internal left out) and who it stopped. Empty with the cap off. */
-export function dailyCapUsage(db: DB, exclude: string[], t = Math.floor(Date.now() / 1000)): { cohort: number; rows: DailyCapRow[] } {
-  if (!dailyCap()) return { cohort: 0, rows: [] };
-  const ex = new Set(exclude.map((e) => e.toLowerCase())), today = t - (t % 86400);
-  const users = (db.prepare(`SELECT id, email, plan, coalesce(stripe_sub, '') != '' paying, last_seen_at FROM users WHERE created_at >= ?`).all(dailyCapFrom()) as
-    { id: string; email: string; plan: string; paying: number; last_seen_at: number | null }[]).filter((u) => !ex.has(u.email.toLowerCase()));
-  const stops = db.prepare(`SELECT count(*) n, sum(at >= ?) today, min(at) first, max(at) last FROM tool_calls WHERE user_id = ? AND error LIKE '${DAILY_LIMIT_PREFIX}%'`);
-  const mailed = db.prepare(`SELECT sent_at FROM email_log WHERE user_id = ? AND kind = 'daily_limit'`);
-  const paid = db.prepare(`SELECT 1 FROM plan_events WHERE user_id = ? AND kind = 'paid' AND at >= ? LIMIT 1`);
-  const gpt = db.prepare(`SELECT 1 FROM tool_calls c JOIN clients cl ON cl.client_id = c.client_id WHERE c.user_id = ?
-      AND ${CHATGPT_CLIENT} LIMIT 1`);
-  const rows: DailyCapRow[] = [];
-  for (const u of users) {
-    const s = stops.get(today, u.id) as { n: number; today: number | null; first: number | null; last: number | null };
-    if (!s.n) continue;
-    rows.push({ id: u.id, email: u.email, plan: u.plan, paying: Boolean(u.paying), chatgpt: Boolean(gpt.get(u.id)), stopsToday: s.today ?? 0,
-      stops: s.n, lastStop: s.last, emailed: (mailed.get(u.id) as { sent_at: number } | undefined)?.sent_at ?? null,
-      paidAfter: Boolean(paid.get(u.id, s.first)), lastSeen: u.last_seen_at });
-  }
-  return { cohort: users.length, rows: rows.sort((a, b) => b.stopsToday - a.stopsToday || (b.lastStop ?? 0) - (a.lastStop ?? 0)) };
 }
 
 export function buildReport(db: DB, o: ReportOptions) {

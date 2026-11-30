@@ -28,7 +28,7 @@ import { Survey } from "./survey.js";
 import { CancelSurvey } from "./cancel-survey.js";
 import { CHANGELOG } from "./changelog.js";
 import { aboutPage, changelogPage, docsPage, errorPage, infoPage, surveyPage, homePage, chatgptGuidePage, chatgptGuidePagePt, chatgptGuidePageEs, claudeGuidePage, geminiGuidePage, adsMcpServersPage, llmsTxt, merchantCenterPage, analyticsPage, tagManagerPage, plansPage, privacyPage, robotsTxt, searchConsolePage, SITEMAP_PATHS, sitemapXml, termsPage, toolsPage } from "./pages.js";
-import { AGENCY75_ACCOUNTS, dailyCap, freeModel, isPaid, setAgency75, setChangeCap, setDailyCap } from "./plans.js";
+import { AGENCY75_ACCOUNTS, setAgency75, setChangeCap } from "./plans.js";
 import { indexNowKey, pageDates, pingIndexNow } from "./lastmod.js";
 import { readCookie } from "./http.js";
 import { initErrorReporting, reportError } from "./sentry.js";
@@ -70,7 +70,6 @@ export interface Service {
 
 export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Service {
   setChangeCap(cfg.freeChangeCap, cfg.freeChangeCapFrom);
-  setDailyCap(cfg.freeDailyCap, cfg.freeDailyCapFrom);
   const app = express();
   app.set("trust proxy", 1); // behind Traefik: one hop
   app.disable("x-powered-by");
@@ -399,20 +398,9 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
   };
   for (const path of Object.keys(pages)) if (path !== "/llms.txt" && path !== "/plans") app.get(path, page(path));
   for (const alias of ["/contact", "/contact-us", "/about-us"]) app.get(alias, (_q, r) => r.redirect(301, "/about"));
-  // A personal link (session.ts plansPage) counts the view in the paywall funnel. With the daily cap on, a Free user who
-  // signed up before it keeps the change cap, and their personal link adds one line saying so (DAILY-CAP.md); otherwise
-  // the page is the same for everyone.
-  const planOf = db.prepare(`SELECT created_at, plan, email FROM users WHERE id = ?`);
-  app.get("/plans", (req, res, next) => {
-    const u = billing.verify("plans", req.query.t);
-    if (!u) return next();
-    billing.track(u, "plans_view");
-    const row = planOf.get(u) as { created_at: number; plan: string; email: string } | undefined;
-    // Free only: paid plans and PRO_EMAILS have no Free limit to describe.
-    if (!dailyCap() || !row || isPaid(row.plan) || cfg.proEmails.has(row.email.toLowerCase()) || freeModel(row.created_at) !== "changes") return next();
-    res.setHeader("Cache-Control", "private, no-store");
-    res.type("html").send(plansPage(cfg.baseUrl, true));  // per request: rare, and it follows the caps as set now
-  }, page("/plans"));
+  // A personal link (session.ts plansPage) counts the view in the paywall funnel; the page is the same for everyone.
+  app.get("/plans", (req, _res, next) => { const u = billing.verify("plans", req.query.t); if (u) billing.track(u, "plans_view"); next(); },
+    page("/plans"));
   const indexed = Object.fromEntries(SITEMAP_PATHS.map((p) => [p, pages[p]!]));
   const { dates: lastmod, changed: changedPages } = pageDates(db, indexed, cfg.gitCommitDate);
   const inKey = indexNowKey(cfg.encryptionKey);

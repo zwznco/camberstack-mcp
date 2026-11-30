@@ -8,14 +8,14 @@ import type { DB } from "./db.js";
 import type { GoogleCreds } from "./google.js";
 import { SignIn } from "./signin.js";
 import { startLoginAs } from "./account.js";
-import { buildReport, capUsage, dailyCapUsage, type CapRow, MONTHLY, permissionLabels, RETENTION_WEEKS, SCOPE_LABELS, userDetail, windowStart, type Report, type UserDetail } from "./report.js";
+import { buildReport, capUsage, type CapRow, MONTHLY, permissionLabels, RETENTION_WEEKS, SCOPE_LABELS, userDetail, windowStart, type Report, type UserDetail } from "./report.js";
 import { now } from "./db.js";
 import { DEMO_CID } from "./demo.js";
 import { GA_TARGET } from "./ga4-changes.js";
 import { GTM_TARGET } from "./gtm-changes.js";
 import { SC_TARGET } from "./search-console-changes.js";
 import { esc } from "./pages.js";
-import { changeCap, changeCapFrom, dailyCap, dailyCapFrom, planLabel } from "./plans.js";
+import { changeCap, changeCapFrom, planLabel } from "./plans.js";
 import { SERVER_VERSION } from "./tools.js";
 import { AUDIENCES, DAILY_LIMIT, PRESETS, render as renderAnnouncement, type Announcements, type Preset, type SendState } from "./announce.js";
 import { CHOICES, LANGS, SURVEY_ID, choiceLabel, langFor } from "./survey.js";
@@ -70,7 +70,7 @@ export function mountAdmin(app: Express, d: AdminDeps): SignIn | null {
   const view = (req: Request) => {
     const days = [1, 7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 7;
     const report = buildReport(d.db, { days, exclude: [...d.internalEmails] });
-    return { days, all: req.query.all === "1", report, cap: capUsage(d.db, [...d.internalEmails]), daily: dailyCapUsage(d.db, [...d.internalEmails]) };
+    return { days, all: req.query.all === "1", report, cap: capUsage(d.db, [...d.internalEmails]) };
   };
   const pages: Record<string, (v: ReturnType<typeof view>) => string> = {
     "/": overviewPage, "/users": usersPage, "/errors": errorsPage, "/revenue": revenuePage, "/cap": capPage,
@@ -147,7 +147,7 @@ export function mountAdmin(app: Express, d: AdminDeps): SignIn | null {
 
 // ---------------------------------------------------------------- views
 
-type View = { days: number; all: boolean; report: Report; cap: CapRow[]; daily: ReturnType<typeof dailyCapUsage> };
+type View = { days: number; all: boolean; report: Report; cap: CapRow[] };
 
 /** Monthly recurring revenue: each paying customer at their plan's price (report.ts MONTHLY). Complimentary plans aren't in it. */
 const mrr = (r: Report) => r.payingByPlan.reduce((a, p) => a + p.n * (MONTHLY[p.plan] ?? 0), 0);
@@ -222,8 +222,7 @@ function shell(path: string, who: string, v: View, body: string, heading?: strin
   const errs = v.report.errorsInWindow;
   const nav: [string, string, string][] = [
     // Cap first while it's on: the operator checks it daily on a phone (2026-11-11).
-    ...(changeCap() || dailyCap() ? [["/cap", "Cap", (() => { const n = v.cap.filter((r) => r.atCap).length + v.daily.rows.filter((r) => r.stopsToday).length;
-      return n ? `<b class="bad" title="${n} Free users at a cap now (change cap, or stopped by the daily cap today)">${n}</b>` : ""; })()] as [string, string, string]] : []),
+    ...(changeCap() ? [["/cap", "Cap", (() => { const n = v.cap.filter((r) => r.atCap).length; return n ? `<b class="bad" title="${n} Free users at the cap now">${n}</b>` : ""; })()] as [string, string, string]] : []),
     ["/", "Overview", ""],
     ["/users", "Users", String(v.report.funnel.all.connected)],
     ["/errors", "Errors", errs ? `<b class="bad" title="${errs} tool errors in this range">${errs}</b>` : ""],
@@ -544,26 +543,9 @@ const ends = (t: number | null) => {
  * Kept narrow for a phone: five columns, short labels, plan and app as chips beside the email, details on hover. Not
  * filtered by ?days: the cap's own 30-day window decides.
  */
-/** The daily request cap's block on the Cap tab (DAILY-CAP.md): the cohort, who it stopped, mailed, and paid after. */
-function dailyBlock(v: View): string {
-  const d = v.daily, cap = dailyCap();
-  if (!cap) return "";
-  const since = new Date(dailyCapFrom() * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
-  return `<div class="stats">
-${stat("Daily cohort", num(d.cohort), `signups since ${since}`)}
-${stat("Stopped today", num(d.rows.filter((r) => r.stopsToday).length))}
-${stat("Stopped ever", num(d.rows.length))}
-${stat("Paid after a stop", num(d.rows.filter((r) => r.paidAfter).length))}
-</div>
-${card(`Daily cap · ${cap} requests a day`, table(["user", ["today", "r"], ["stops", "r"], "last", "mail", "paid"], d.rows.map((r) => [
-    `${userLink(v, r.id, r.email)}${r.chatgpt ? ` <span class="chip">GPT</span>` : ""}`, r.stopsToday ? bad(r.stopsToday) : `<span class="n dim">0</span>`,
-    num(r.stops), r.lastStop ? when(r.lastStop) : "", r.emailed ? `<span title="${date(r.emailed)} UTC">✓</span>` : `<span class="dim">—</span>`,
-    r.paidAfter ? "✓" : `<span class="dim">—</span>`]), "Nobody stopped yet."), `<small>stopped by the daily cap; first day uncounted</small>`)}`;
-}
-
 function capPage(v: View): string {
   const cap = changeCap();
-  if (!cap) return dailyBlock(v) || card("Change cap", `<p class="empty">Cap is off.</p>`);
+  if (!cap) return card("Change cap", `<p class="empty">Cap is off.</p>`);
   const rows = v.cap.filter((r) => r.plan === "free"), at = rows.filter((r) => r.atCap), hit = rows.filter((r) => r.atCap || r.stops), stopped = rows.filter((r) => r.stops);
   const line = (r: (typeof rows)[number]) => [
     `${userLink(v, r.id, r.email)}${r.chatgpt ? ` <span class="chip">GPT</span>` : ""}`,
@@ -579,8 +561,7 @@ ${stat("Stopped", num(stopped.length))}
 </div>
 ${card("Hit the cap", table(cols, hit.map(line), "Nobody yet."), `<small>at it or stopped</small>`)}
 ${card("Counting", table(["user", ["used", "r"], "opens", "seen"], rows.filter((r) => !r.atCap && !r.stops).map(counting), "Nothing yet."),
-    `<small>since ${new Date(changeCapFrom() * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}</small>`)}
-${dailyBlock(v)}`;
+    `<small>since ${new Date(changeCapFrom() * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}</small>`)}`;
 }
 
 /**

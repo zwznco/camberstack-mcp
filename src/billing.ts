@@ -14,7 +14,7 @@ import type { DB, UserRow } from "./db.js";
 import { now } from "./db.js";
 import { safeEqual, sign } from "./crypto.js";
 import { esc } from "./pages.js";
-import { freeModel, isPaid, paidLifts, payingSql, planAccounts, planLabel, type Plan } from "./plans.js";
+import { isPaid, payingSql, planAccounts, planLabel, type Plan } from "./plans.js";
 
 const LINK_TTL = 7 * 86400;
 /** Subscription statuses that keep a paid plan (past_due: Stripe is still retrying the card). */
@@ -275,12 +275,9 @@ export class Billing {
         const ok = sub && LIVE.has(sub.status) && this.settle(session, sub);
         if (!ok) return send(res, 400, "Payment not complete", `<p>We could not confirm this payment. If you were charged, email us and we will sort it out.</p>`);
         const plan = this.planOf(sub), name = planLabel(plan);
-        // What the plan lifts, said for the Free they came from (plans.ts freeModel; DAILY-CAP.md).
-        const joined = this.d.db.prepare("SELECT created_at FROM users WHERE id = ?").get(String(session.client_reference_id)) as { created_at: number } | undefined;
-        const lifts = paidLifts(joined ? freeModel(joined.created_at) : "changes");
         send(res, 200, `You're on ${name}`, `<p><strong>Thanks, you're on Camberstack ${name}.</strong></p>
-<p>Go back to your AI assistant and ask it to try again. ${plan === "plus" ? `Plus has ${lifts} on 1 Google Ads account.`
-  : `${name} has ${lifts} on up to ${planAccounts(plan)} Google Ads accounts.`}</p>
+<p>Go back to your AI assistant and ask it to try again. ${plan === "plus" ? "Plus has unlimited applied changes on 1 Google Ads account."
+  : `${name} has unlimited applied changes on up to ${planAccounts(plan)} Google Ads accounts.`}</p>
 <p><a class="btn" href="/account">Go to your account</a></p>
 <p class="muted">Change your card or cancel any time from your account page.</p>`);
       } catch (e) {

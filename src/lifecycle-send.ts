@@ -9,14 +9,13 @@ import { openDb } from "./db.js";
 import { deriveKey } from "./crypto.js";
 import { Billing } from "./billing.js";
 import { Lifecycle, lifecycleSigningKey } from "./lifecycle.js";
-import { setAgency75, setChangeCap, setDailyCap } from "./plans.js";
+import { setAgency75, setChangeCap } from "./plans.js";
 
 const who = (process.argv[2] ?? "").trim().toLowerCase();
 const send = process.argv.includes("--send");
 if (!who) { console.error("usage: node dist/lifecycle-send.js <email|user_id> [--send]"); process.exit(2); }
 const cfg = loadConfig();
 setChangeCap(cfg.freeChangeCap, cfg.freeChangeCapFrom);
-setDailyCap(cfg.freeDailyCap, cfg.freeDailyCapFrom);
 const db = openDb(cfg.dataDir);
 const u = db.prepare("SELECT id, email FROM users WHERE lower(email) = ? OR id = ?").get(who, who) as { id: string; email: string } | undefined;
 if (!u) { console.error("no such user"); process.exit(1); }
