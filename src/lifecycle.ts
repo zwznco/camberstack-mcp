@@ -102,7 +102,7 @@ const DAY_HOURS = { from: 8, to: 21 };
 const QUIET = 3600;
 /** How often server.ts runs run(), in ms. */
 export const RUN_EVERY = 5 * 60_000;
-const UPGRADE = new Set(["limit_reached", "paid_limit", "change_limit"]);
+const UPGRADE = new Set(["limit_reached", "paid_limit", "change_limit", "daily_limit"]);
 /** No lifecycle email within this many days of another email (transactional ones aside). */
 const GAP_DAYS = 3;
 /** check_in waits this long after an upgrade email. */

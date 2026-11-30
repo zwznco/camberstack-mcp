@@ -467,6 +467,8 @@ describe("daily_limit (DAILY-CAP.md)", () => {
       user("daily", "daily@example.com", 5); stopped("daily");
       user("paid", "paid@example.com", 5, "plus"); stopped("paid");
       for (const id of ["daily", "paid"]) db.prepare("INSERT INTO email_log (user_id, kind, sent_at) VALUES (?, 'check_in', ?)").run(id, now() - 17 * DAY);
+      // An email from us yesterday (first_steps) doesn't hold it: it answers what the user just hit, as change_limit does.
+      db.prepare("INSERT INTO email_log (user_id, kind, sent_at) VALUES ('daily', 'first_steps', ?)").run(now() - DAY);
       expect(lc.pending("daily").map((d) => d.kind)).toEqual(["daily_limit"]);
       expect(lc.pending("paid").map((d) => d.kind)).not.toContain("daily_limit");
       await lc.run();
