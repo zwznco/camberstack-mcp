@@ -472,7 +472,7 @@ describe("daily_limit (DAILY-CAP.md)", () => {
       await lc.run();
       const m = sent.find((x) => x.to[0] === "daily@example.com");
       expect(m.subject).toBe("Your AI hit Camberstack's daily limit");
-      expect(m.text).toContain("Your AI made 20 requests to your Google accounts through Camberstack in one day");
+      expect(m.text).toContain("Your AI used all 20 of Free's requests for the day in Camberstack");
       expect(m.text).toContain("resets at midnight UTC");
       expect(m.text).not.toMatch(/ChatGPT|Claude/);
       expect(sent.some((x) => x.to[0] === "paid@example.com" && /daily limit/i.test(x.subject))).toBe(false);

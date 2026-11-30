@@ -570,13 +570,13 @@ Camberstack`,
  * reset. Never names the AI app (the ChatGPT rules) and carries no Google Ads data (it goes through Resend).
  */
 export function dailyLimit(base: string, plus: string | null, upgrade: string | null) {
-  const head = `Your AI made ${dailyCap()} requests to your Google accounts through Camberstack in one day, which is what Free includes, and the next one was stopped.`;
+  const head = `Your AI used all ${dailyCap()} of Free's requests for the day in Camberstack, so its next one was stopped.`;
   const pitch = plus
     ? `Plus has no daily limit on one Google Ads account, for ${PLUS_PRICE_LABEL}. Cancel any time.`
     : `Pro has no daily limit, on up to ${PRO_ACCOUNTS} Google Ads accounts, for ${PRO_PRICE_LABEL}. Cancel any time.`;
   const cta = plus ? "Get Plus" : "Upgrade to Pro";
   const link = plus ?? upgrade;
-  const wait = "Or carry on tomorrow: the count resets at midnight UTC. Search Console and the demo account never count. Questions? Just reply.";
+  const wait = "Or carry on tomorrow: it resets at midnight UTC. Questions? Just reply.";
   return {
     subject: "Your AI hit Camberstack's daily limit",
     text: `Hi,

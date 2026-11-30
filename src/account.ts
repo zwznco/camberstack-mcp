@@ -214,8 +214,8 @@ ${!by && "agency75_upgrade_url" in plan && plan.agency75_upgrade_url ? `<a class
         const daily = "requests_included_per_day" in plan && plan.requests_included_per_day;
         return `<div class="card"><p class="label">Plan</p><p class="big">Free</p>
 <p class="muted">${FREE_TOOLS[0]!.toUpperCase() + FREE_TOOLS.slice(1)}, with ${daily ? freeDaily() : freeChanges()}, on ${plan.accounts_included} Google Ads account.
-${daily ? ("first_day_unlimited" in plan && plan.first_day_unlimited ? "Today is your first day, so requests are unlimited until midnight UTC."
-  : `Requests today: <strong style="color:var(--fg)">${plan.requests_today ?? 0} of ${plan.requests_included_per_day}</strong> (resets at midnight UTC; Search Console and the demo never count).`) : ""}
+${daily ? ("first_day_unlimited" in plan && plan.first_day_unlimited ? "First day: unlimited until midnight UTC."
+  : `Requests today: <strong style="color:var(--fg)">${plan.requests_today ?? 0} of ${plan.requests_included_per_day}</strong> (resets at midnight UTC).`) : ""}
 ${"changes_included" in plan && plan.changes_included ? `Changes applied (last ${ACCOUNT_WINDOW_DAYS} days): <strong style="color:var(--fg)">${plan.changes_applied} of ${plan.changes_included}</strong>.` : ""}
 ${used.length ? `Google Ads accounts in use (last ${ACCOUNT_WINDOW_DAYS} days): <strong style="color:var(--fg)">${used.map((c) => esc(fmtCid(c))).join(", ")}</strong>.` : "Not used on a Google Ads account yet."}
 ${"plus_upgrade_url" in plan && plan.plus_upgrade_url ? (daily ? "Plus has no daily limit on 1 account; " : `Plus has unlimited changes on 1 account; `) : ""}Pro covers up to ${PRO_ACCOUNTS}${"agency_upgrade_url" in plan && plan.agency_upgrade_url ? `, Agency up to ${AGENCY_ACCOUNTS}` : ""}${"agency75_upgrade_url" in plan && plan.agency75_upgrade_url ? `, Agency 75 up to ${AGENCY75_ACCOUNTS}` : ""}.</p>
