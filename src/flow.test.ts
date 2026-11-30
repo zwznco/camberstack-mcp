@@ -3922,7 +3922,7 @@ describe("OAuth + MCP end to end", () => {
     expect(on).not.toMatch(/applied changes every|changes a month|Change limit|mudanças por mês|cambios al mes|proposal of 5 edits/);
     expect(on.match(/20 requests a day/g)!.length).toBeGreaterThanOrEqual(8);
     expect(on).toContain('"Daily limit"');
-    expect(on).toContain("A request is each time your AI reads or changes your own Google Ads");
+    expect(on).toContain("A request is one read or change of your Google data.");
     expect(on).toContain("your first day is unlimited");
     expect(on).toContain("Search Console never counts toward Free's daily limit.");
     expect(on).toContain("20 solicitações por dia");

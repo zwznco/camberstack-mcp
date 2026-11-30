@@ -35,7 +35,7 @@ const capOn = () => !!changeCap() || daily();
 const serviceCost = (name: string, extra = "") => `${name} is included on every plan, <a href="/#pricing">Free</a> too${extra}.`
   + (!capOn() ? "" : daily()
     ? (name === "Search Console" ? ` Search Console never counts toward Free's daily limit.${plusLine()}`
-      : ` On Free, reading or changing it counts toward the ${pubLimit()}, with every other service's; Search Console never counts.${plusLine()}`)
+      : ` On Free, it counts toward the ${pubLimit()}.${plusLine()}`)
     : ` On Free, its applied changes count toward the ${freeChanges()}, together with every other service's; reading never counts.${plusLine()}`);
 
 const CONTACT = "adam@camberstack.io";
@@ -322,7 +322,7 @@ const closer = (title: string, sub: string, ctas: string) =>
 /** The homepage's "What does Free cover?" while the change cap is on; nothing otherwise. */
 const freeFaq = () => (capOn() ? `<div><h3>What does Free cover?</h3>
 <p>${cap(FREE_TOOLS)} on 1 Google Ads account, with Search Console, Google Analytics, Merchant Center (1 account) and Tag Manager included, and
-${daily() ? `${pubLimit()}. ${REQUEST_DEFINITION} Proposing, undo and change history work on Free too.` : `${freeChanges()}. Each change in a proposal you approve and apply counts, so a proposal of 5 edits uses 5; undo, the demo account
+${daily() ? `${pubLimit()}. ${REQUEST_DEFINITION}` : `${freeChanges()}. Each change in a proposal you approve and apply counts, so a proposal of 5 edits uses 5; undo, the demo account
 and publishing Tag Manager changes don't count. Reading, asking and proposing are never limited.`}${plusLine()}</p></div>` : "");
 
 export function homePage(baseUrl: string): string {
@@ -524,8 +524,8 @@ If everything in it is already in place, there's nothing left to apply. Proposal
 <p>The Free plan covers one Google Ads account at a time; another opens once it has gone ${ACCOUNT_WINDOW_DAYS} days unused. On a second account, it says when another account opens
 and how to upgrade. Undo and change history always work. <a href="/#pricing">Plans</a>.</p>${capOn() ? `
 ${daily() ? `<h3>"Daily limit"</h3>
-<p>The Free plan includes ${pubLimit()}. Past that, your AI's next read or change stops until midnight UTC, and the answer says when it
-opens; the demo account and Search Console keep working. ${REQUEST_DEFINITION} Plus has no daily limit on one account, Pro and Agency on more.
+<p>Free includes ${pubLimit()}. Past that, reads and changes stop until midnight UTC; the demo and Search Console keep working.
+Plus has no daily limit on one account, Pro and Agency on more.
 <a href="/#pricing">Plans</a>.</p>` : `<h3>"Change limit"</h3>
 <p>The Free plan includes ${freeChanges()}. Past that, applying a proposal stops: nothing is applied, the proposal stays open, and
 the answer says when the next change opens. Asking, reading, proposing, undo and change history keep working. Plus has unlimited changes on
@@ -1802,7 +1802,7 @@ None of your Google Ads, Search Console, Google Analytics, Merchant Center or Ta
  */
 export function plansPage(baseUrl: string, changesCohort = false): string {
   const free = `<p>${cap(FREE_TOOLS)}, with ${pubLimit()} and undo, on <strong>1 Google Ads account</strong> at a time; another opens
-once it has gone ${ACCOUNT_WINDOW_DAYS} days unused. Search Console, Google Analytics and Tag Manager are included and don't use up the Google Ads account${!capOn() ? "" : daily() ? "; reading or changing Analytics and Tag Manager counts toward the same daily requests, Search Console never does" : "; their applied changes count toward the same allowance"}. Merchant Center is included too, on 1 Merchant Center account.</p>`;
+once it has gone ${ACCOUNT_WINDOW_DAYS} days unused. Search Console, Google Analytics and Tag Manager are included and don't use up the Google Ads account${!capOn() ? "" : daily() ? "; Search Console never counts toward the daily requests" : "; their applied changes count toward the same allowance"}. Merchant Center is included too, on 1 Merchant Center account.</p>`;
   const all = paidCovers();
   return layout({
     baseUrl, path: "/plans",

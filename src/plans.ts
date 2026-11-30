@@ -91,8 +91,7 @@ export const utcDay = (t: number) => t - (t % 86400);
 /** "20 requests a day". */
 export const freeDaily = () => `${dailyCapValue ?? 0} requests a day`;
 /** What counts, said the same way wherever the daily limit is explained. */
-export const REQUEST_DEFINITION = "A request is each time your AI reads or changes your own Google Ads, Analytics, Tag Manager or Merchant Center data. "
-  + "Search Console, the demo account and checking your plan never count, and your first day is unlimited. The count resets at midnight UTC.";
+export const REQUEST_DEFINITION = "A request is one read or change of your Google data. Search Console and the demo don't count, your first day is unlimited, and it resets at midnight UTC.";
 /** Free's limit for a model: "20 requests a day" / "10 applied changes every 30 days". */
 export const freeLimit = (m: FreeModel) => (m === "daily" ? freeDaily() : freeChanges());
 /** The short form: "20 requests a day" / "10 changes a month". */
