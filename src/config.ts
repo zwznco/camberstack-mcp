@@ -29,6 +29,9 @@ export interface Config {
   freeChangeCap: number | null;
   /** FREE_CHANGE_CAP_FROM: when the cap went on; changes before it don't count (plans.ts parseCapFrom). */
   freeChangeCapFrom: number;
+  /** FREE_DAILY_CAP / FREE_DAILY_CAP_FROM: requests a UTC day for Free users signed up since then (plans.ts dailyCap). Unset = off. */
+  freeDailyCap: number | null;
+  freeDailyCapFrom: number;
   /**
    * Pro subscription; unset = no upgrade links (free users stop at the limit with no way to pay).
    * agencyPriceId: STRIPE_AGENCY_PRICE_ID, agency75PriceId: STRIPE_AGENCY75_PRICE_ID (needs Agency's too), plusPriceId: STRIPE_PLUS_PRICE_ID; unset = that plan isn't offered.
@@ -87,6 +90,8 @@ export function loadConfig(): Config {
     freeAccounts: 1,
     freeChangeCap: parseChangeCap(process.env.FREE_CHANGE_CAP),
     freeChangeCapFrom: parseCapFrom(process.env.FREE_CHANGE_CAP_FROM),
+    freeDailyCap: parseChangeCap(process.env.FREE_DAILY_CAP),
+    freeDailyCapFrom: parseCapFrom(process.env.FREE_DAILY_CAP_FROM),
     proAccounts: PRO_ACCOUNTS,
     agencyAccounts: AGENCY_ACCOUNTS,
     stripe: process.env.STRIPE_SECRET_KEY && process.env.STRIPE_PRO_PRICE_ID

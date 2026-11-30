@@ -15,7 +15,7 @@ import { DEMO_CID } from "./demo.js";
 import { GA_TARGET } from "./ga4-changes.js";
 import { SC_TARGET } from "./search-console-changes.js";
 import { GTM_TARGET } from "./gtm-changes.js";
-import { ACCOUNT_WINDOW_DAYS, AGENCY_ACCOUNTS, AGENCY_PRICE_LABEL, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, PLUS_PRICE_LABEL, PRO_ACCOUNTS, PRO_PRICE_LABEL, FREE_TOOLS, freeChanges, planLabel } from "./plans.js";
+import { ACCOUNT_WINDOW_DAYS, AGENCY_ACCOUNTS, AGENCY_PRICE_LABEL, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, PLUS_PRICE_LABEL, PRO_ACCOUNTS, PRO_PRICE_LABEL, FREE_TOOLS, freeChanges, freeDaily, planLabel } from "./plans.js";
 
 interface AccountDeps {
   db: DB;
@@ -204,18 +204,21 @@ Your AI app can no longer use Camberstack until you connect again.</p>
 
     const planCard = plan.plan !== "free"
       ? `<div class="card"><p class="label">Plan</p><p class="big">${planLabel(plan.plan)}${"complimentary" in plan ? ` <span class="chip">complimentary</span>` : ""}</p>
-<p class="muted">${plan.plan === "plus" ? "Unlimited applied changes. " : ""}${plan.accounts_in_use.length} of ${plan.accounts_included} Google Ads account${plan.accounts_included === 1 ? "" : "s"} in use (last ${ACCOUNT_WINDOW_DAYS} days).${"complimentary" in plan ? " No subscription on this account, so nothing to manage or cancel." : ""}</p>
+<p class="muted">${plan.plan === "plus" ? (s.freeModel === "daily" ? "No daily limit. " : "Unlimited applied changes. ") : ""}${plan.accounts_in_use.length} of ${plan.accounts_included} Google Ads account${plan.accounts_included === 1 ? "" : "s"} in use (last ${ACCOUNT_WINDOW_DAYS} days).${"complimentary" in plan ? " No subscription on this account, so nothing to manage or cancel." : ""}</p>
 ${!by && "manage_billing" in plan && plan.manage_billing ? `<a class="btn" href="${esc(plan.manage_billing)}">Manage billing</a>` : ""}
 ${!by && "pro_upgrade_url" in plan && plan.pro_upgrade_url ? `<a class="btn" href="${esc(plan.pro_upgrade_url)}">Switch to Pro · ${PRO_PRICE_LABEL}</a>` : ""}
 ${!by && "agency_upgrade_url" in plan && plan.agency_upgrade_url ? `<a class="btn" href="${esc(plan.agency_upgrade_url)}">Switch to Agency · ${AGENCY_PRICE_LABEL}</a>` : ""}
 ${!by && "agency75_upgrade_url" in plan && plan.agency75_upgrade_url ? `<a class="btn" href="${esc(plan.agency75_upgrade_url)}">Switch to Agency 75 · ${AGENCY75_PRICE_LABEL}</a>` : ""}</div>`
       : (() => {
         const used = plan.accounts_in_use;
+        const daily = "requests_included_per_day" in plan && plan.requests_included_per_day;
         return `<div class="card"><p class="label">Plan</p><p class="big">Free</p>
-<p class="muted">${FREE_TOOLS[0]!.toUpperCase() + FREE_TOOLS.slice(1)}, with ${freeChanges()}, on ${plan.accounts_included} Google Ads account.
+<p class="muted">${FREE_TOOLS[0]!.toUpperCase() + FREE_TOOLS.slice(1)}, with ${daily ? freeDaily() : freeChanges()}, on ${plan.accounts_included} Google Ads account.
+${daily ? ("first_day_unlimited" in plan && plan.first_day_unlimited ? "Today is your first day, so requests are unlimited until midnight UTC."
+  : `Requests today: <strong style="color:var(--fg)">${plan.requests_today ?? 0} of ${plan.requests_included_per_day}</strong> (resets at midnight UTC; Search Console and the demo never count).`) : ""}
 ${"changes_included" in plan && plan.changes_included ? `Changes applied (last ${ACCOUNT_WINDOW_DAYS} days): <strong style="color:var(--fg)">${plan.changes_applied} of ${plan.changes_included}</strong>.` : ""}
 ${used.length ? `Google Ads accounts in use (last ${ACCOUNT_WINDOW_DAYS} days): <strong style="color:var(--fg)">${used.map((c) => esc(fmtCid(c))).join(", ")}</strong>.` : "Not used on a Google Ads account yet."}
-${"plus_upgrade_url" in plan && plan.plus_upgrade_url ? `Plus has unlimited changes on 1 account; ` : ""}Pro covers up to ${PRO_ACCOUNTS}${"agency_upgrade_url" in plan && plan.agency_upgrade_url ? `, Agency up to ${AGENCY_ACCOUNTS}` : ""}${"agency75_upgrade_url" in plan && plan.agency75_upgrade_url ? `, Agency 75 up to ${AGENCY75_ACCOUNTS}` : ""}.</p>
+${"plus_upgrade_url" in plan && plan.plus_upgrade_url ? (daily ? "Plus has no daily limit on 1 account; " : `Plus has unlimited changes on 1 account; `) : ""}Pro covers up to ${PRO_ACCOUNTS}${"agency_upgrade_url" in plan && plan.agency_upgrade_url ? `, Agency up to ${AGENCY_ACCOUNTS}` : ""}${"agency75_upgrade_url" in plan && plan.agency75_upgrade_url ? `, Agency 75 up to ${AGENCY75_ACCOUNTS}` : ""}.</p>
 <p class="muted">Another Google Ads account opens on Free once the one in use has gone ${ACCOUNT_WINDOW_DAYS} days unused.</p>
 ${!by && "plus_upgrade_url" in plan && plan.plus_upgrade_url ? `<a class="btn" href="${esc(plan.plus_upgrade_url)}">Plus · ${PLUS_PRICE_LABEL}</a>` : ""}
 ${!by && "upgrade_url" in plan && plan.upgrade_url ? `<a class="btn" href="${esc(plan.upgrade_url)}">Upgrade to Pro · ${PRO_PRICE_LABEL}</a>` : ""}

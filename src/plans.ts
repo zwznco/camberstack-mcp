@@ -70,6 +70,37 @@ export const freeChangesShort = () => (changeCapValue ? `${changeCapValue} chang
 export const CHANGE_LIMIT_PREFIX = "Change limit:";
 
 /**
+ * The daily request cap (projects/camberstack/DAILY-CAP.md): Free users who signed up at or after FREE_DAILY_CAP_FROM get
+ * this many requests a UTC day on their own data, in place of the change cap; earlier Free users keep the change cap.
+ * Set once at boot from FREE_DAILY_CAP (unset = off: every user is on the change cap, as before).
+ */
+let dailyCapValue: number | null = null;
+let dailyCapStart = 0;
+export const setDailyCap = (n: number | null, from = 0) => { dailyCapValue = n && n > 0 ? Math.floor(n) : null; dailyCapStart = from; };
+export const dailyCap = () => dailyCapValue;
+export const dailyCapFrom = () => dailyCapStart;
+/** Text of the daily cap's stop; lifecycle.ts and the admin find stops by it. */
+export const DAILY_LIMIT_PREFIX = "Daily limit:";
+/** Which Free limit a user is on, fixed by their signup time: "daily" (DAILY-CAP.md) or "changes" (the change cap). */
+export type FreeModel = "daily" | "changes";
+export const freeModel = (createdAt: number): FreeModel => (dailyCapValue && createdAt >= dailyCapStart ? "daily" : "changes");
+/** The model a new signup gets now: what the public site describes. */
+export const newSignupModel = (): FreeModel => (dailyCapValue ? "daily" : "changes");
+/** The UTC day (unix seconds at 00:00) a time falls in. */
+export const utcDay = (t: number) => t - (t % 86400);
+/** "20 requests a day". */
+export const freeDaily = () => `${dailyCapValue ?? 0} requests a day`;
+/** What counts, said the same way wherever the daily limit is explained. */
+export const REQUEST_DEFINITION = "A request is each time your AI reads or changes your own Google Ads, Analytics, Tag Manager or Merchant Center data. "
+  + "Search Console, the demo account and checking your plan never count, and your first day is unlimited. The count resets at midnight UTC.";
+/** Free's limit for a model: "20 requests a day" / "10 applied changes every 30 days". */
+export const freeLimit = (m: FreeModel) => (m === "daily" ? freeDaily() : freeChanges());
+/** The short form: "20 requests a day" / "10 changes a month". */
+export const freeLimitShort = (m: FreeModel) => (m === "daily" ? freeDaily() : freeChangesShort());
+/** What paid plans lift, said per model: "unlimited requests and changes" / "unlimited applied changes". */
+export const paidLifts = (m: FreeModel) => (m === "daily" ? "unlimited requests and changes" : "unlimited applied changes");
+
+/**
  * Tools on Plus and above only (operator, 2026-11-23): listed for everyone, a Free call on a real account stops with the
  * plan offer (session.ts requirePlus), and the demo answers anyone. The gap audit's biggest read without a tool was results
  * over time (70 of 86 users split campaign metrics by date, 30 days to 11-23); run_gaql still answers a plain daily

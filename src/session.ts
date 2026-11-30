@@ -10,7 +10,7 @@ import {
   AdsApiError, AdsClient, NotConnectedError, NotGrantedError, SEARCH_CONSOLE_SCOPE, SearchConsoleClient, micros, refreshGoogleToken, revokeGoogleToken,
   type GoogleCreds, type GrantKind, type SearchAnalyticsRequest, type SearchAnalyticsRow, type UrlInspection,
 } from "./google.js";
-import { ACCOUNT_CHOICE_PREFIX, ACCOUNT_WINDOW_DAYS, CHANGE_LIMIT_PREFIX, FREE_TOOLS, PLUS_FEATURE_PREFIX, PLUS_TOOLS, TREND_REPORT, changeCap, changeCapFrom, freeChanges, AGENCY_PRICE_LABEL, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, PLAN_LIMIT_PREFIX, PLUS_ACCOUNTS, PLUS_PRICE_LABEL, PRO_PRICE_LABEL, SwitchNotice, accountsLabel, isPaid, poolOf, planLabel, type Plan, type Pool } from "./plans.js";
+import { ACCOUNT_CHOICE_PREFIX, ACCOUNT_WINDOW_DAYS, CHANGE_LIMIT_PREFIX, FREE_TOOLS, PLUS_FEATURE_PREFIX, PLUS_TOOLS, TREND_REPORT, changeCap, changeCapFrom, freeChanges, DAILY_LIMIT_PREFIX, dailyCap, freeDaily, freeModel, paidLifts, utcDay, type FreeModel, AGENCY_PRICE_LABEL, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, PLAN_LIMIT_PREFIX, PLUS_ACCOUNTS, PLUS_PRICE_LABEL, PRO_PRICE_LABEL, SwitchNotice, accountsLabel, isPaid, poolOf, planLabel, type Plan, type Pool } from "./plans.js";
 import { AnalyticsClient, DEMO_PROPERTY, DemoAnalytics, routedAnalytics, type Analytics } from "./ga4.js";
 import { oneRowPerOffer, DEMO_MERCHANT, DemoMerchant, MerchantClient, OverrideStore, routedMerchant, type Merchant, type MerchantAccount } from "./merchant.js";
 import { McChangeSchema, isMcTarget, resolveMcChange, writeMc, type McChange, type McOp, type McResolved } from "./merchant-changes.js";
@@ -619,7 +619,83 @@ export class UserSession {
   private get plansPage(): string { return this.deps.plansLink?.(this.user.id) ?? `${this.deps.baseUrl}/plans`; }
 
   /** Plus is pitched while the change cap is on, outside ChatGPT, when it's sold. Without the cap it would equal Free. */
-  private get plusOffered(): boolean { return !this.chatgpt && !!this.deps.plusAvailable && !!changeCap(); }
+  private get plusOffered(): boolean { return !this.chatgpt && !!this.deps.plusAvailable && !!(changeCap() || dailyCap()); }
+
+  /** Which Free limit this user is on (plans.ts freeModel), fixed by signup time. */
+  get freeModel(): FreeModel { return freeModel(this.user.created_at); }
+
+  /** The daily request cap applies: a Free user in the daily cohort, past their signup's UTC day (first-day grace). */
+  private dailyCapOn(t = now()): boolean {
+    return !this.isPro && this.freeModel === "daily" && utcDay(t) > utcDay(this.user.created_at);
+  }
+
+  /**
+   * Requests counted today (DAILY-CAP.md): calls that ran on the user's own data outside Search Console, the History
+   * reach card's filter. Stops are notices with no service, so they never count.
+   */
+  requestsToday(t = now()): number {
+    return (this.deps.db.prepare(`SELECT count(*) n FROM tool_calls WHERE user_id = ? AND at >= ? AND ok = 1
+        AND coalesce(service, '') NOT IN ('', 'search_console')`).get(this.user.id, utcDay(t)) as { n: number }).n;
+  }
+
+  /** When the count resets (the next UTC midnight), in the user's time zone when known: "7:00 PM EST (midnight UTC)". */
+  private dailyReset(t = now()): { at: string; label: string } {
+    const next = utcDay(t) + 86400, iso = new Date(next * 1000).toISOString();
+    let local = "";
+    try {
+      if (this.user.time_zone) local = new Date(next * 1000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: this.user.time_zone, timeZoneName: "short" });
+    } catch { /* an unknown zone: UTC only */ }
+    return { at: iso, label: local ? `${local} (midnight UTC)` : "midnight UTC" };
+  }
+
+  /** Requests used today, for billing and the account page; nothing off the daily cohort. */
+  dailyUsage(t = now()): { requests_today?: number; requests_included_per_day?: number; resets_at?: string; first_day_unlimited?: boolean } {
+    const cap = dailyCap();
+    if (!cap || this.isPro || this.freeModel !== "daily") return {};
+    if (!this.dailyCapOn(t)) return { requests_included_per_day: cap, first_day_unlimited: true };
+    return { requests_today: this.requestsToday(t), requests_included_per_day: cap, resets_at: this.dailyReset(t).at };
+  }
+
+  /**
+   * The daily request cap's stop (tools.ts, before the account gate, on calls that would count): a Daily limit notice, a
+   * normal result (SwitchNotice) as the change cap's is, so it never reads as a failure in the directories' metrics.
+   * Soft under parallel calls: a burst can pass the cap by a few (DAILY-CAP.md).
+   */
+  checkDailyCap(t = now()): void {
+    const cap = dailyCap();
+    if (!cap || !this.dailyCapOn(t)) return;
+    const used = this.requestsToday(t);
+    if (used < cap) return;
+    const reset = this.dailyReset(t);
+    const plan = this.chatgpt ? "The current plan" : "The Free plan";
+    const common = { stop: "daily_limit", requests_today: used, requests_included_per_day: cap, resets_at: reset.at };
+    const head = `${DAILY_LIMIT_PREFIX} nothing ran. ${plan} includes ${cap} requests a day on the user's own Google accounts, `
+      + `and this login has used today's; the next opens at ${reset.label}. The demo account, Search Console, undo and change `
+      + "history keep working. Tell the user, and don't retry today.";
+    if (this.chatgpt) throw new SwitchNotice(`${head} More requests a day need a different plan: give the user the plans_page link, it describes the plans.`, { ...common, plans_page: this.plansPage });
+    const plusUrl = this.plusOffered ? this.deps.billingLink?.("plus", this.user.id) ?? null : null;
+    const proUrl = this.deps.billingLink?.("upgrade", this.user.id) ?? null;
+    if (plusUrl) throw new SwitchNotice(`${head} Plus (${PLUS_PRICE_LABEL}) has no daily limit on 1 Google Ads account; Pro (${PRO_PRICE_LABEL}) on up to ${this.deps.proAccounts}.`,
+      { ...common, upgrade: { plan: "plus", price: PLUS_PRICE_LABEL, covers: "unlimited requests and changes, on 1 Google Ads account", cancel: "any time",
+        upgrade_url: plusUrl, upgrade_url_expires: "7 days; personal to this user" },
+        or_pro: { plan: "pro", price: PRO_PRICE_LABEL, covers: `unlimited requests and changes, on up to ${accountsLabel(this.deps.proAccounts)}`, upgrade_url: proUrl } });
+    throw new SwitchNotice(`${head} Pro (${PRO_PRICE_LABEL}) has no daily limit.`,
+      { ...common, upgrade: { plan: "pro", price: PRO_PRICE_LABEL, covers: `unlimited requests and changes, on up to ${accountsLabel(this.deps.proAccounts)}`, cancel: "any time",
+        upgrade_url: proUrl, upgrade_url_expires: proUrl ? "7 days; personal to this user" : null, pricing_page: proUrl ? null : `${this.deps.baseUrl}/#pricing` } });
+  }
+
+  /** From 80% of the daily cap, after a counted call: how many are left today, so the AI can wrap up before the stop. */
+  dailyWarning(t = now()): { daily_limit?: { requests_today: number; requests_included_per_day: number; requests_left: number; resets_at: string; note: string } } {
+    const cap = dailyCap();
+    if (!cap || !this.dailyCapOn(t)) return {};
+    const used = this.requestsToday(t) + 1;  // this call: it logs after the result is built
+    if (used < Math.ceil(cap * 0.8)) return {};
+    const left = Math.max(0, cap - used), reset = this.dailyReset(t);
+    const plan = this.chatgpt ? "The current plan" : "The Free plan";
+    return { daily_limit: { requests_today: used, requests_included_per_day: cap, requests_left: left, resets_at: reset.at,
+      note: `${plan} includes ${cap} requests a day; ${left ? `${left} left today` : "none left today"}, reset at ${reset.label}. `
+        + `Tell the user${this.chatgpt ? "." : `, and that ${this.plusOffered ? "Plus" : "Pro"} has no daily limit (billing has the link).`}` } };
+  }
 
   /**
    * PLUS_TOOLS (plans.ts) on a real account need Plus or above: a Free call stops here, before the account gate, so it never
@@ -637,9 +713,9 @@ export class UserSession {
     if (this.chatgpt) throw new SwitchNotice(`${head}, and give them the plans_page link: it describes the plans.`, { ...common, plans_page: this.plansPage });
     const plusUrl = this.deps.plusAvailable ? this.deps.billingLink?.("plus", this.user.id) ?? null : null;
     const proUrl = this.deps.billingLink?.("upgrade", this.user.id) ?? null;
-    const pro = { plan: "pro", price: PRO_PRICE_LABEL, covers: `${TREND_REPORT}${changeCap() ? " and unlimited applied changes" : ""}, on up to ${accountsLabel(this.deps.proAccounts)}`, upgrade_url: proUrl };
+    const pro = { plan: "pro", price: PRO_PRICE_LABEL, covers: `${TREND_REPORT}${this.freeModel === "daily" && dailyCap() ? ` and ${paidLifts("daily")}` : changeCap() ? " and unlimited applied changes" : ""}, on up to ${accountsLabel(this.deps.proAccounts)}`, upgrade_url: proUrl };
     if (plusUrl) throw new SwitchNotice(`${head}, and give them upgrade_url: Plus (${PLUS_PRICE_LABEL}) includes it.`,
-      { ...common, upgrade: { plan: "plus", price: PLUS_PRICE_LABEL, covers: `${TREND_REPORT}${changeCap() ? " and unlimited applied changes" : ""}, on 1 Google Ads account`,
+      { ...common, upgrade: { plan: "plus", price: PLUS_PRICE_LABEL, covers: `${TREND_REPORT}${this.freeModel === "daily" && dailyCap() ? ` and ${paidLifts("daily")}` : changeCap() ? " and unlimited applied changes" : ""}, on 1 Google Ads account`,
         cancel: "any time", upgrade_url: plusUrl, upgrade_url_expires: "7 days; personal to this user" }, or_pro: pro });
     throw new SwitchNotice(`${head}${proUrl ? `, and give them upgrade_url: Pro (${PRO_PRICE_LABEL}) includes it.` : "."}`, { ...common, upgrade: { ...pro, cancel: "any time" } });
   }
@@ -731,11 +807,13 @@ export class UserSession {
   }
 
   private freeIncluded(): string {
+    if (this.freeModel === "daily") return `${FREE_TOOLS} on 1 Google Ads account, with ${freeDaily()} (Search Console and the demo never count, the first day is unlimited); undo and history always work`;
     return `${FREE_TOOLS} on 1 Google Ads account, with ${freeChanges()}; undo and history always work`;
   }
 
   /** With the change cap on: how many of Free's applied changes this window has used. Nothing otherwise. */
-  private changeUsage(): { changes_applied?: number; changes_included?: number } {
+  private changeUsage(): { changes_applied?: number; changes_included?: number } & ReturnType<UserSession["dailyUsage"]> {
+    if (this.freeModel === "daily" && dailyCap()) return this.dailyUsage();
     const cap = changeCap();
     return cap ? { changes_applied: this.changesApplied().length, changes_included: cap } : {};
   }
@@ -752,7 +830,8 @@ export class UserSession {
       const usage = this.planUsage();
       return this.isPro ? { plan: this.planName, ...usage, plans_page: this.plansPage }
         : { plan: "free", ...usage, ...this.changeUsage(), included: this.freeIncluded(),
-            note: changeCap() ? "More applied changes, or more accounts at a time, need a different plan." : "More accounts at a time need a different plan.", plans_page: this.plansPage };
+            note: this.freeModel === "daily" && dailyCap() ? "More requests a day, or more accounts at a time, need a different plan."
+              : changeCap() ? "More applied changes, or more accounts at a time, need a different plan." : "More accounts at a time need a different plan.", plans_page: this.plansPage };
     }
     const upgrade = this.deps.billingLink?.("upgrade", this.user.id) ?? null;
     const plusUrl = this.plusOffered && !this.isPro ? this.deps.billingLink?.("plus", this.user.id) ?? null : null;
@@ -772,11 +851,11 @@ export class UserSession {
           // Plus → Pro, Pro → Agency and Agency → Agency 75 switch on the billing page (Stripe's portal), with the difference prorated.
           ...(this.planName === "pro" ? { ...agency, ...agency75 } : {}),
           ...(this.planName === "agency" ? agency75 : {}),
-          ...(this.planName === "plus" && upgrade ? { pro: `${changeCap() ? "unlimited applied changes, on " : ""}up to ${accountsLabel(this.deps.proAccounts)}, ${PRO_PRICE_LABEL}, cancel any time`, pro_upgrade_url: upgrade } : {}) }
+          ...(this.planName === "plus" && upgrade ? { pro: `${changeCap() || dailyCap() ? `${paidLifts(this.freeModel)}, on ` : ""}up to ${accountsLabel(this.deps.proAccounts)}, ${PRO_PRICE_LABEL}, cancel any time`, pro_upgrade_url: upgrade } : {}) }
       : { plan: "free", account_page, ...usage, ...this.changeUsage(),
           included: this.freeIncluded(),
-          ...(plusUrl ? { plus: `unlimited applied changes and ${TREND_REPORT}, on 1 Google Ads account, ${PLUS_PRICE_LABEL}, cancel any time`, plus_upgrade_url: plusUrl } : {}),
-          pro: `${changeCap() ? "unlimited applied changes and the trend report, on " : "the trend report, on "}up to ${accountsLabel(this.deps.proAccounts)}, ${PRO_PRICE_LABEL}, cancel any time`,
+          ...(plusUrl ? { plus: `${paidLifts(this.freeModel)} and ${TREND_REPORT}, on 1 Google Ads account, ${PLUS_PRICE_LABEL}, cancel any time`, plus_upgrade_url: plusUrl } : {}),
+          pro: `${changeCap() || (dailyCap() && this.freeModel === "daily") ? `${paidLifts(this.freeModel)} and the trend report, on ` : "the trend report, on "}up to ${accountsLabel(this.deps.proAccounts)}, ${PRO_PRICE_LABEL}, cancel any time`,
           upgrade_url: upgrade, ...agency, ...agency75,
           note: upgrade ? "upgrade_url is personal to this user and expires in 7 days." : "Upgrades are not open yet." };
   }
@@ -1972,7 +2051,7 @@ export class UserSession {
   /** The change cap that applies to this proposal: 0 on a paid plan, for a free undo, the demo or a publish on its own. */
   private capFor(p: ProposalRow): number {
     const cap = changeCap();
-    if (!cap || this.isPro || isFreeUndo(this.deps.db, p.undo_of) || isDemoProposal(p.customer_id, p.changes) || !capChanges(p.changes)) return 0;
+    if (!cap || this.isPro || this.freeModel === "daily" || isFreeUndo(this.deps.db, p.undo_of) || isDemoProposal(p.customer_id, p.changes) || !capChanges(p.changes)) return 0;
     return cap;
   }
 
