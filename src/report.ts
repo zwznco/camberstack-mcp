@@ -6,6 +6,7 @@
 import { notesFunnel } from "./result-notes.js";
 import { checksReport, previewsReport } from "./checks.js";
 import { newToolsReport } from "./new-tools.js";
+import { historyReport } from "./history.js";
 import { cancelReasons } from "./cancel-survey.js";
 import type { DB, Q } from "./db.js";
 import { DEMO_CID } from "./demo.js";
@@ -227,6 +228,8 @@ export function buildReport(db: DB, o: ReportOptions) {
     checks: checksReport(q, since),
     newTools: newToolsReport(q, since, now()),
     previews: previewsReport(q, since),
+    /** How far back users read (history.ts), sizing a history window on Free. */
+    history: historyReport(q, since),
     /** Connects split by the AI app they came from (each directory listing is a channel). Real-account stages only, as in the funnel. */
     sources: byApp(q<{ app: string | null; connected: number; in_window: number; used_real: number; applied: number }>(
       `SELECT ${cameFrom} app, count(*) connected,

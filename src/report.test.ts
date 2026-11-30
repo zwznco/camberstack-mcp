@@ -318,6 +318,30 @@ describe("windowStart", () => {
   });
 });
 
+describe("history reach", () => {
+  it("groups own-data calls with a window by Free, Free from ads and Paid, leaving out Search Console and the demo", () => {
+    const db = openDb(":memory:");
+    const user = db.prepare("INSERT INTO users (id, google_sub, email, plan, stripe_sub, created_at) VALUES (?, ?, ?, ?, ?, ?)");
+    user.run("free", "g1", "free@example.com", "free", null, now() - 86400);
+    user.run("ad", "g2", "ad@example.com", "free", null, now() - 86400);
+    user.run("paid", "g3", "paid@example.com", "pro", "sub_live", now() - 86400);
+    db.prepare("INSERT INTO ad_conversions (user_id, kind, click_id, at) VALUES ('ad', 'oppref', 'x', ?)").run(now() - 86400);
+    const call = db.prepare("INSERT INTO tool_calls (at, user_id, tool, ok, ms, bytes, service, reach_days) VALUES (?, ?, 'run_gaql', ?, 5, 10, ?, ?)");
+    call.run(now() - 60, "free", 1, "ads", 90);
+    call.run(now() - 60, "free", 1, "ads", 7);
+    call.run(now() - 60, "free", 1, "search_console", 480);  // stays free: not counted
+    call.run(now() - 60, "free", 1, null, 365);              // demo: not counted
+    call.run(now() - 60, "free", 0, "ads", 365);             // failed: not counted
+    call.run(now() - 60, "ad", 1, "ads", 30);
+    call.run(now() - 60, "paid", 1, "ads,analytics", 400);
+    const h = buildReport(db, { days: 7, exclude: [] }).history;
+    const by = Object.fromEntries(h.rows.map((r) => [r.group, r]));
+    expect(by.Free).toMatchObject({ users: 1, over: 1, calls: 2, overCalls: 1, buckets: [1, 0, 1, 0, 0] });
+    expect(by["Free (from ads)"]).toMatchObject({ users: 1, over: 0, calls: 1, overCalls: 0, buckets: [0, 1, 0, 0, 0] });
+    expect(by.Paid).toMatchObject({ users: 1, over: 1, calls: 1, overCalls: 1, buckets: [0, 0, 0, 0, 1] });
+  });
+});
+
 describe("capUsage", () => {
   it("lists who is at the change cap and when their window frees the next change, counted like the gate", () => {
     const db = openDb(":memory:"), t = now(), DAY = 86400;

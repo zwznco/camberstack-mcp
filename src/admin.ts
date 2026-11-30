@@ -20,6 +20,7 @@ import { SERVER_VERSION } from "./tools.js";
 import { AUDIENCES, DAILY_LIMIT, PRESETS, render as renderAnnouncement, type Announcements, type Preset, type SendState } from "./announce.js";
 import { CHOICES, LANGS, SURVEY_ID, choiceLabel, langFor } from "./survey.js";
 import { CANCEL_REASONS, type CancelReason } from "./cancel-survey.js";
+import { REACH_BUCKETS, WINDOW_DAYS } from "./history.js";
 
 export interface AdminDeps {
   db: DB;
@@ -319,6 +320,7 @@ ${resultsCard(v)}
 ${checksCard(v)}
 ${previewsCard(v)}
 </div>
+${historyCard(v)}
 ${card("Latest signups", table(["user", "plan", ["signed up", "r"]], [...r.users].sort((a, b) => b.created_at - a.created_at).slice(0, 6)
     .map((u) => [userLink(v, u.id, u.email), planBadge(u.plan, u.paying), `<span class="r">${when(u.created_at)}</span>`])),
     `<a class="muted" href="/users${qs(v)}">all users →</a>`)}`;
@@ -363,6 +365,21 @@ function checksCard(v: View): string {
     esc(CHECK_LABELS[f.flag] ?? f.flag), `${num(f.users)}${share(f.users)}`, f.acted == null ? `<span class="dim">—</span>` : num(f.acted)]),
     "No check fired in this window."),
     `<small title="% of users with an overview · acted = proposed a change there within the hour">${lastW(v.days)} · ${num(c.overview_users)} users</small>`);
+}
+
+/**
+ * History reach (history.ts): how far back users read, sizing a 30-day history window on Free (PRICING-TEST.md). Own data
+ * only, Search Console left out (it stays free). Past 30d = users with any call reaching further, and their share of calls.
+ */
+function historyCard(v: View): string {
+  const h = v.report.history;
+  const pct = (n: number, of: number) => (of && n ? ` <span class="dim">${Math.round((100 * n) / of)}%</span>` : "");
+  const started = new Date(h.since * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" });
+  return card("History reach", table(["", ["users", "r"], [`past ${WINDOW_DAYS}d`, "r"], ["calls", "r"], [`calls past ${WINDOW_DAYS}d`, "r"],
+    ...REACH_BUCKETS.map(([, , l]) => [l, "r"] as [string, "r"])],
+    h.rows.filter((r) => r.calls).map((r) => [esc(r.group), num(r.users), `${num(r.over)}${pct(r.over, r.users)}`, num(r.calls),
+      `${num(r.overCalls)}${pct(r.overCalls, r.calls)}`, ...r.buckets.map((b) => num(b))]), "No calls with a date window yet."),
+    `<small title="How far back each call reads (tool_calls.reach_days). Own data only; Search Console left out, since it stays free. Free (from ads) = came from a ChatGPT ad.">${lastW(v.days)} · since ${started}</small>`);
 }
 
 /** Read-only looks at accounts the plan doesn't cover (account_previews): what the user did next. */
