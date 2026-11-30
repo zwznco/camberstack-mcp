@@ -6,6 +6,7 @@ import { DEMO_PROPERTY, landingPages, listProperties, report } from "./ga4.js";
 import { DEMO_MERCHANT, listMerchantAccounts, merchantReport, productIssues } from "./merchant.js";
 import { PUBLIC_MC_CHANGES, PublicMcChangeSchema, mcTarget } from "./merchant-changes.js";
 import { fieldQuery, queryShape } from "./gaql.js";
+import { reachDays } from "./reach.js";
 import { GA_TARGET, PUBLIC_GA_CHANGES, PublicGaChangeSchema, gaSetup } from "./ga4-changes.js";
 import { PUBLIC_SC_CHANGES, SC_TARGET, ScChangeSchema } from "./search-console-changes.js";
 import { FEEDBACK_KINDS, type FeedbackKind } from "./feedback.js";
@@ -164,6 +165,8 @@ interface ToolCall {
   grantOffered?: string | null;
   /** What the result raised (flagsOf), comma-joined. */
   flags?: string | null;
+  /** How far back the call's data reaches, in days (reach.ts); null with no window. */
+  reachDays?: number | null;
 }
 
 /**
@@ -256,6 +259,7 @@ export function buildServer(session: () => UserSession, log: (c: ToolCall) => vo
           // A result's grant_url (search_console_sites, analytics_properties, …) names only the service, never edit.
           grantOffered: offered ?? GRANT_LINK.exec(out.content[0]!.text)?.[1] ?? null,
           flags,
+          reachDays: reachDays(name, a),
         });
       } catch { /* logging must never break a tool */ }
       release();  // after the log: the account now counts as used from tool_calls instead

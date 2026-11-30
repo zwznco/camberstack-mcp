@@ -93,7 +93,8 @@ CREATE TABLE IF NOT EXISTS tool_calls (
   ms           INTEGER NOT NULL,
   bytes        INTEGER NOT NULL, -- size of the result text
   query_shape  TEXT,             -- run_gaql and merchant_report: the query with every value replaced by ? (gaql.ts queryShape)
-  service      TEXT              -- Google services a real (non-demo) call used, comma-joined (tools.ts servicesOf), for the reports
+  service      TEXT,             -- Google services a real (non-demo) call used, comma-joined (tools.ts servicesOf), for the reports
+  reach_days   INTEGER           -- how far back the call's data reaches, in days (reach.ts); null with no window
 );
 CREATE INDEX IF NOT EXISTS tool_calls_at ON tool_calls(at);
 -- Per-user lookups (the admin report's per-user columns, session gates): without it each one scanned the table (2.2 s a page).
@@ -363,6 +364,8 @@ export function openDb(dataDir: string): DB {
   if (!tc.has("service_wanted")) db.exec("ALTER TABLE tool_calls ADD COLUMN service_wanted TEXT");
   // Which grant link the call handed the user (2026-11-02): grantName(), e.g. search-console-edit. Offered vs grant_added in Matomo.
   if (!tc.has("grant_offered")) db.exec("ALTER TABLE tool_calls ADD COLUMN grant_offered TEXT");
+  // How far back each call reads (2026-11-30, reach.ts): sizes a history window on Free. A day count, never the dates.
+  if (!tc.has("reach_days")) db.exec("ALTER TABLE tool_calls ADD COLUMN reach_days INTEGER");
   // What a call's result raised (tools.ts flagsOf, 0.44.1), comma-joined: account_overview's attention keys, preview:<account>,
   // wording_review, lsa_data / lsa_empty. For the admin's Checks and Previews cards; never the values.
   if (!tc.has("flags")) db.exec("ALTER TABLE tool_calls ADD COLUMN flags TEXT");
