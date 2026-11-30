@@ -377,7 +377,7 @@ export function homePage(baseUrl: string): string {
 <dt>Reports</dt><dd>Any GA4 report by dimension and metric, for example paid against organic traffic last month.</dd>
 <dt>Setup check</dt><dd>Each property's web streams and measurement IDs, which events count as key events, and which Google Ads accounts it's linked to.</dd>
 </dl>
-<p>It can also change that setup, with the same proposal, approval and undo as a Google Ads change:</p>
+<p>It can also change that setup, with the same proposal and approval as a Google Ads change:</p>
 ${pairList([
   ["Create a GA4 property with a web stream (the result gives the measurement ID and the tag your site needs)", "Moves the property it created to Google Analytics' trash (restorable there for 35 days)"],
   ["Mark or unmark an event as a key event", "Restores the previous setting"],
