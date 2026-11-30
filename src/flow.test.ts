@@ -3880,7 +3880,7 @@ describe("OAuth + MCP end to end", () => {
     expect(parseChangeCap("0")).toBeNull();
     expect(parseCapFrom("2026-11-12T02:00:00Z")).toBe(Date.parse("2026-11-12T02:00:00Z") / 1000);
     expect(parseCapFrom(undefined)).toBe(0);
-    expect(plansPage("https://x.test")).toContain("unlimited applied changes and undo, on <strong>1 Google Ads account");
+    expect(plansPage("https://x.test")).toContain("unlimited applied changes, on <strong>1 Google Ads account");
     expect(plansPage("https://x.test")).not.toContain("Plus");
     setChangeCap(10);
     try {
@@ -3889,7 +3889,7 @@ describe("OAuth + MCP end to end", () => {
       expect(plans).toContain("Unlimited applied changes, on <strong>1 Google Ads account</strong>");
       expect(home).toContain("Free for one account. $7/month for unlimited changes");
       expect(home).toContain("Each change in a proposal you approve and apply counts, so a proposal of 5 edits uses 5");
-      expect(home).not.toContain("unlimited applied changes and undo, on <strong>1 Google Ads account");
+      expect(home).not.toContain("unlimited applied changes, on <strong>1 Google Ads account");
       expect(docsPage("https://x.test")).toContain("<code>change_limit</code>");
       expect(llmsTxt("https://x.test", [])).toContain("Plus $7/month has unlimited applied changes");
     } finally { setChangeCap(null); }
@@ -3901,10 +3901,10 @@ describe("OAuth + MCP end to end", () => {
     let on: string;
     try { on = plansPage("https://x.test"); } finally { setChangeCap(null); }
     expect(off).toContain("on <strong>1 Google Ads account</strong> at a time");
-    expect(off).toContain("Search Console, Google Analytics and Tag Manager are included and don't use up the Google Ads account. Merchant Center is included too, on 1 Merchant Center account.</p>");
-    expect(on).toContain("Search Console, Google Analytics and Tag Manager are included and don't use up the Google Ads account; their applied changes count toward the same allowance.");
+    expect(off).toContain("Search Console, Google Analytics and Tag Manager are included, for any number of sites, properties and containers. Merchant Center is included on 1 Merchant Center account.</p>");
+    expect(on).toContain("Search Console, Google Analytics and Tag Manager are included, for any number of sites, properties and containers; their applied changes count toward the same allowance.");
     expect(off).toContain("Everything in Free with the trend report, on <strong>up to 5 Google Ads accounts</strong>");
-    expect(on).toContain("Every tool but the trend report, with 10 applied changes every 30 days and undo, on <strong>1 Google Ads account</strong> at a time");
+    expect(on).toContain("Every tool but the trend report, with 10 applied changes every 30 days, on <strong>1 Google Ads account</strong> at a time");
     expect(on).toContain("<h2>Plus · $7/month</h2>");
     expect(on).toContain("Everything in Free with unlimited applied changes and the trend report, on <strong>up to 5 Google Ads accounts</strong>");
     // The body (the site header's nav is every page's): nothing that starts an upgrade or links the account page.
