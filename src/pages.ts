@@ -25,7 +25,7 @@ const pubLifts = () => paidLifts(newSignupModel());
  * Free users who joined before the daily cap keep the change cap (plans.ts freeModel), so wherever the site states Free's
  * limit it says so; otherwise a user stopped by the change cap reads a limit the site never mentions. Leading space.
  */
-const legacyFree = () => (daily() && changeCap() ? ` Joined before ${dateLabel(dailyCapFrom())}? Your Free plan keeps ${freeChanges()} instead.` : "");
+const legacyFree = () => (daily() && changeCap() ? `Free accounts created before ${dateLabel(dailyCapFrom())} work differently: no daily limit, and ${freeChanges()} instead. Paid plans have neither limit.` : "");
 const pubUnlimited = () => (daily() ? "no daily limit" : "unlimited changes");
 /** Plus, in a sentence; empty with the change cap off (Plus would equal Free). Leading space, for the end of a paragraph. */
 const plusLine = () => (capOn() ? ` Plus (${PLUS_PRICE_LABEL}) has ${daily() ? "no daily limit" : "unlimited applied changes"} and ${TREND_REPORT} on 1 Google Ads account.` : "");
@@ -327,7 +327,7 @@ const closer = (title: string, sub: string, ctas: string) =>
 /** The homepage's "What does Free cover?" while the change cap is on; nothing otherwise. */
 const freeFaq = () => (capOn() ? `<div><h3>What does Free cover?</h3>
 <p>${cap(FREE_TOOLS)} on 1 Google Ads account, with Search Console, Google Analytics, Merchant Center (1 account) and Tag Manager included, and
-${daily() ? `${pubLimit()}. ${REQUEST_DEFINITION}${legacyFree()}` : `${freeChanges()}. Each change in a proposal you approve and apply counts, so a proposal of 5 edits uses 5; undo, the demo account
+${daily() ? `${pubLimit()}. ${REQUEST_DEFINITION}` : `${freeChanges()}. Each change in a proposal you approve and apply counts, so a proposal of 5 edits uses 5; undo, the demo account
 and publishing Tag Manager changes don't count. Reading, asking and proposing are never limited.`}${plusLine()}</p></div>` : "");
 
 export function homePage(baseUrl: string): string {
@@ -435,7 +435,7 @@ Changes there never reach Google, and the demo doesn't count as one of your plan
 <div class="sec-head"><p class="kicker">Pricing</p><h2>${capOn() ? `Free for one account. ${PLUS_PRICE_LABEL} ${daily() ? "with no daily limit" : "for unlimited changes"}, ${PRO_PRICE_LABEL} for ${PRO_ACCOUNTS} accounts, ${AGENCY_PRICE_LABEL} for ${AGENCY_ACCOUNTS}${agency75On() ? `, ${AGENCY75_PRICE_LABEL} for ${AGENCY75_ACCOUNTS}` : ""}.`
   : `Free for one account. ${PRO_PRICE_LABEL} for ${PRO_ACCOUNTS}, ${AGENCY_PRICE_LABEL} for ${AGENCY_ACCOUNTS}${agency75On() ? `, ${AGENCY75_PRICE_LABEL} for ${AGENCY75_ACCOUNTS}` : ""}.`}</h2></div>
 <div class="plans">
-<div class="plan"><h3>Free</h3><p class="price">$0</p><p>${cap(FREE_TOOLS)}, with ${pubLimit()} and undo, on <strong>1 Google Ads account</strong>. No card.${legacyFree()}</p>
+<div class="plan"><h3>Free</h3><p class="price">$0</p><p>${cap(FREE_TOOLS)}, with ${pubLimit()} and undo, on <strong>1 Google Ads account</strong>. No card.</p>
 <p class="plan-cta"><a class="btn btn-ghost" href="#setup">Connect for free</a></p></div>${!capOn() ? "" : `
 <div class="plan plan-pro"><h3>Plus</h3><p class="price">${PLUS_PRICE_LABEL}</p><p>${daily() ? "No daily limit" : "Unlimited applied changes"} and the trend report (what moved, on what day, and what changed around then), on <strong>1 Google Ads account</strong>, for anyone who ${daily() ? "uses it every day" : "makes more than a few changes a month"}. Cancel any time.</p>
 <p class="plan-cta"><a class="btn" href="/account?upgrade=plus">Get Plus</a></p><p class="muted small">Connect Camberstack to your AI app first; you'll sign in with the same Google account.</p></div>`}
@@ -444,7 +444,8 @@ Changes there never reach Google, and the demo doesn't count as one of your plan
 <div class="plan"><h3>Agency</h3><p class="price">${AGENCY_PRICE_LABEL}</p><p>${paidCovers()} <strong>up to ${AGENCY_ACCOUNTS} Google Ads accounts</strong>, for agencies and anyone managing clients through a manager (MCC) account. Already on Pro? Switch from your account page; the difference is prorated.</p>
 <p class="plan-cta"><a class="btn btn-ghost" href="/account?upgrade=agency">Upgrade to Agency</a></p>${agency75On() ? `
 <p class="muted small">More clients? <strong>Agency 75</strong> covers up to ${AGENCY75_ACCOUNTS} accounts for ${AGENCY75_PRICE_LABEL}. <a href="/account?upgrade=agency75">Upgrade to Agency 75</a></p>` : ""}</div>
-</div>
+</div>${legacyFree() ? `
+<p class="muted small">${legacyFree()}</p>` : ""}
 </div></section>
 
 <section class="sec"><div class="wrap">
@@ -532,7 +533,7 @@ ${daily() ? `<h3>"Daily limit"</h3>
 <p>Free includes ${pubLimit()}. Past that, reads and changes stop until midnight UTC; the demo and Search Console keep working.
 Plus has no daily limit on one account, Pro and Agency on more.
 <a href="/#pricing">Plans</a>.</p>` : ""}${!changeCap() ? "" : `<h3>"Change limit"</h3>
-<p>${daily() ? `Free accounts that joined before ${dateLabel(dailyCapFrom())} include` : "The Free plan includes"}
+<p>${daily() ? `Free accounts created before ${dateLabel(dailyCapFrom())} include` : "The Free plan includes"}
 ${freeChanges()}. Past that, applying a proposal stops: nothing is applied, the proposal stays open, and
 the answer says when the next change opens. Asking, reading, proposing, undo and change history keep working. Plus has unlimited changes on
 one account, Pro and Agency on more. <a href="/#pricing">Plans</a>.</p>`}` : ""}
@@ -1808,7 +1809,7 @@ None of your Google Ads, Search Console, Google Analytics, Merchant Center or Ta
  */
 export function plansPage(baseUrl: string, changesCohort = false): string {
   const free = `<p>${cap(FREE_TOOLS)}, with ${pubLimit()} and undo, on <strong>1 Google Ads account</strong> at a time; another opens
-once it has gone ${ACCOUNT_WINDOW_DAYS} days unused. Search Console, Google Analytics and Tag Manager are included and don't use up the Google Ads account${!capOn() ? "" : daily() ? "; Search Console never counts toward the daily requests" : "; their applied changes count toward the same allowance"}. Merchant Center is included too, on 1 Merchant Center account.${changesCohort ? "" : legacyFree()}</p>`;
+once it has gone ${ACCOUNT_WINDOW_DAYS} days unused. Search Console, Google Analytics and Tag Manager are included and don't use up the Google Ads account${!capOn() ? "" : daily() ? "; Search Console never counts toward the daily requests" : "; their applied changes count toward the same allowance"}. Merchant Center is included too, on 1 Merchant Center account.</p>${changesCohort || !legacyFree() ? "" : `\n<p class="muted small">${legacyFree()}</p>`}`;
   const all = paidCovers();
   return layout({
     baseUrl, path: "/plans",
