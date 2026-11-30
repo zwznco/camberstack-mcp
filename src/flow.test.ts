@@ -3920,7 +3920,7 @@ describe("OAuth + MCP end to end", () => {
     let on: string, legacy: string;
     try { on = render(); legacy = plansPage("https://x.test", true); } finally { setChangeCap(null); setDailyCap(null); }
     // Earlier signups keep the change cap, so the site says so next to Free's limit, and the docs keep its "Change limit" entry.
-    const note = '<p class="muted small">Free accounts created before January 1 work differently: no daily limit, and 10 applied changes every 30 days instead. Paid plans have neither limit.</p>';
+    const note = '<p class="muted small">Free accounts created before January 1 work differently: no daily limit, and 10 applied changes every 30 days instead.</p>';
     expect(on.split(note).length - 1).toBe(2);  // once under the home pricing, once on /plans
     expect(on).toContain("Free accounts created before January 1 include\n10 applied changes every 30 days.");
     const rest = on.split(note).join("").replace(/<h3>"Change limit"<\/h3>[\s\S]*?<\/p>/, "");

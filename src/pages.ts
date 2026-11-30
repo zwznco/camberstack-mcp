@@ -25,7 +25,7 @@ const pubLifts = () => paidLifts(newSignupModel());
  * Free users who joined before the daily cap keep the change cap (plans.ts freeModel), so wherever the site states Free's
  * limit it says so; otherwise a user stopped by the change cap reads a limit the site never mentions. Leading space.
  */
-const legacyFree = () => (daily() && changeCap() ? `Free accounts created before ${dateLabel(dailyCapFrom())} work differently: no daily limit, and ${freeChanges()} instead. Paid plans have neither limit.` : "");
+const legacyFree = () => (daily() && changeCap() ? `Free accounts created before ${dateLabel(dailyCapFrom())} work differently: no daily limit, and ${freeChanges()} instead.` : "");
 const pubUnlimited = () => (daily() ? "no daily limit" : "unlimited changes");
 /** Plus, in a sentence; empty with the change cap off (Plus would equal Free). Leading space, for the end of a paragraph. */
 const plusLine = () => (capOn() ? ` Plus (${PLUS_PRICE_LABEL}) has ${daily() ? "no daily limit" : "unlimited applied changes"} and ${TREND_REPORT} on 1 Google Ads account.` : "");
@@ -397,7 +397,7 @@ export function homePage(baseUrl: string): string {
 <dt>Reports</dt><dd>Any GA4 report by dimension and metric, for example paid against organic traffic last month.</dd>
 <dt>Setup check</dt><dd>Each property's web streams and measurement IDs, which events count as key events, and which Google Ads accounts it's linked to.</dd>
 </dl>
-<p>It can also change that setup, with the same proposal, approval and undo as a Google Ads change:</p>
+<p>It can also change that setup, with the same proposal and approval as a Google Ads change:</p>
 ${pairList([
   ["Create a GA4 property with a web stream (the result gives the measurement ID and the tag your site needs)", "Moves the property it created to Google Analytics' trash (restorable there for 35 days)"],
   ["Mark or unmark an event as a key event", "Restores the previous setting"],
