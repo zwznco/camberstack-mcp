@@ -3911,7 +3911,7 @@ describe("OAuth + MCP end to end", () => {
     for (const h of [off, on]) expect(h.slice(h.indexOf('<div class="legal">'))).not.toMatch(/upgrade=|Upgrade to|href="\/account/i);
   });
 
-  it("with the daily cap on, every page describes the new signup's Free (requests a day) and none still states the change cap", () => {
+  it("with the daily cap on, every page describes the new signup's Free (requests a day); the change cap only as earlier signups' plan", () => {
     const render = () => [homePage("https://x.test"), claudeGuidePage("https://x.test"), chatgptGuidePage("https://x.test"), chatgptGuidePagePt("https://x.test"),
       chatgptGuidePageEs("https://x.test"), searchConsolePage("https://x.test"), merchantCenterPage("https://x.test"), adsMcpServersPage("https://x.test"),
       docsPage("https://x.test"), plansPage("https://x.test"), llmsTxt("https://x.test", [])].join("\n");
@@ -3919,7 +3919,12 @@ describe("OAuth + MCP end to end", () => {
     setDailyCap(20, 0);
     let on: string, legacy: string;
     try { on = render(); legacy = plansPage("https://x.test", true); } finally { setChangeCap(null); setDailyCap(null); }
-    expect(on).not.toMatch(/applied changes every|changes a month|Change limit|mudanças por mês|cambios al mes|proposal of 5 edits/);
+    // Earlier signups keep the change cap, so the site says so next to Free's limit, and the docs keep its "Change limit" entry.
+    const note = " Joined before January 1? Your Free plan keeps 10 applied changes every 30 days instead.";
+    expect(on.split(note).length - 1).toBeGreaterThanOrEqual(3);
+    expect(on).toContain("Free accounts that joined before January 1 include\n10 applied changes every 30 days.");
+    const rest = on.split(note).join("").replace(/<h3>"Change limit"<\/h3>[\s\S]*?<\/p>/, "");
+    expect(rest).not.toMatch(/applied changes every|changes a month|Change limit|mudanças por mês|cambios al mes|proposal of 5 edits/);
     expect(on.match(/20 requests a day/g)!.length).toBeGreaterThanOrEqual(8);
     expect(on).toContain('"Daily limit"');
     expect(on).toContain("A request is one read or change of your Google data.");
