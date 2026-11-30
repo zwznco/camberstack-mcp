@@ -56,6 +56,14 @@ type Unreadable = { customerId: string; error: string; grant_url?: string; trans
  * 2026-11-10: a box-wide network outage made listAccessibleCustomers fail, and the account-is-gone message told the model
  * to stop calling an account the user had used 40 minutes earlier.
  */
+const UNREADABLE_CODES = /NOT_ADS_USER|TWO_STEP_VERIFICATION_NOT_ENROLLED|CUSTOMER_NOT_ENABLED|USER_PERMISSION_DENIED|ACCOUNT_SUSPENDED|CUSTOMER_NOT_FOUND|DEVELOPER_TOKEN_\w+|AUTHORIZATION_ERROR/;
+
+/** Google's reason(s) a fresh account list read nothing, for users.ads_unreadable: distinct codes, else the message start. */
+export function unreadableReason(unreadable: Unreadable[]): string {
+  const codes = unreadable.map((u) => u.grant_url ? "NOT_GRANTED" : UNREADABLE_CODES.exec(u.error)?.[0] ?? `OTHER: ${u.error.slice(0, 120)}`);
+  return [...new Set(codes)].join(", ");
+}
+
 function isTransient(e: unknown): boolean {
   if (e instanceof AdsApiError) return e.status >= 500 || e.status === 429;
   const err = e as { name?: string; message?: string; cause?: { code?: string; name?: string } };
@@ -918,8 +926,13 @@ export class UserSession {
     // Only when something was readable or nothing failed: a refusal would otherwise overwrite a real count with 0.
     if (!partial && (out.size || !unreadable.length)) {
       const managers = list.filter((a) => a.manager).map((a) => a.customerId);
-      this.deps.db.prepare("UPDATE users SET ads_accounts = ?, ads_managers = ?, ads_manager_ids = ?, ads_accounts_at = ? WHERE id = ?")
+      this.deps.db.prepare("UPDATE users SET ads_accounts = ?, ads_managers = ?, ads_manager_ids = ?, ads_accounts_at = ?, ads_unreadable = NULL, ads_unreadable_at = NULL WHERE id = ?")
         .run(list.length - managers.length, managers.length, JSON.stringify(managers), now(), this.user.id);
+    } else if (!partial && unreadable.length) {
+      // Nothing readable and Google said why: keep the reason, so "no account recorded" can be told apart later
+      // (no Google Ads at all, 2-Step Verification, not granted…) instead of being lost with the session.
+      this.deps.db.prepare("UPDATE users SET ads_unreadable = ?, ads_unreadable_at = ? WHERE id = ?")
+        .run(unreadableReason(unreadable), now(), this.user.id);
     }
     // Nothing readable (no Ads access, or blocked e.g. by 2-Step Verification): offer the demo account,
     // and keep the reason in lastUnreadable so list_accounts still says why the real ones are missing.

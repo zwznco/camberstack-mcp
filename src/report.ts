@@ -448,12 +448,14 @@ export const permissionLabels = (scopes: string | null | undefined): string[] | 
  */
 export function userDetail(db: DB, id: string, since = 0) {
   const user = db.prepare(`SELECT id, email, plan, created_at, last_seen_at, enc_refresh IS NOT NULL connected, google_scopes,
-    stripe_customer, stripe_sub, time_zone, email_opt_out, ${cameFrom} came_from, ads_accounts, ads_managers, ads_accounts_at
+    stripe_customer, stripe_sub, time_zone, email_opt_out, ${cameFrom} came_from, ads_accounts, ads_managers, ads_accounts_at,
+    ads_unreadable, ads_unreadable_at
     FROM users u WHERE id = ?`).get(id) as {
       id: string; email: string; plan: string; created_at: number; last_seen_at: number | null; connected: number; google_scopes: string | null;
       stripe_customer: string | null; stripe_sub: string | null; time_zone: string | null; email_opt_out: number;
       came_from: string | null;
-      ads_accounts: number | null; ads_managers: number | null; ads_accounts_at: number | null } | undefined;
+      ads_accounts: number | null; ads_managers: number | null; ads_accounts_at: number | null;
+      ads_unreadable: string | null; ads_unreadable_at: number | null } | undefined;
   if (!user) return null;
   const all = <T>(sql: string) => db.prepare(sql).all(id) as T[];
   const calls = <T>(sql: string) => db.prepare(sql).all(id, since) as T[];

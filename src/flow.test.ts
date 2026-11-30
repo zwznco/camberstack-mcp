@@ -830,6 +830,18 @@ describe("OAuth + MCP end to end", () => {
       .toEqual([{ a: 1, m: 0, ids: "[]" }]);
   });
 
+  it("keeps Google's reason when the list reads nothing, and clears it once an account is readable", async () => {
+    const reason = () => db.prepare("SELECT DISTINCT ads_unreadable r, ads_unreadable_at IS NOT NULL at FROM users WHERE enc_refresh IS NOT NULL").all();
+    const realList = ads.listAccessibleCustomers.bind(ads);
+    ads.listAccessibleCustomers = async () => { throw new Error("Google Ads API 403: NOT_ADS_USER The login is not associated with any Ads accounts."); };
+    try {
+      await call(token, "list_accounts");
+      expect(reason()).toEqual([{ r: "NOT_ADS_USER", at: 1 }]);
+    } finally { ads.listAccessibleCustomers = realList; }
+    await call(token, "list_accounts");
+    expect(reason()).toEqual([{ r: null, at: 0 }]);
+  });
+
   it("lists clients of a manager nested under another manager", async () => {
     const realList = ads.listAccessibleCustomers.bind(ads), realSearch = ads.search.bind(ads);
     // Google's customer_client: the root manager 9990001111, a sub-manager 9990002222 under it, and its client 2223334444.

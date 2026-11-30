@@ -308,6 +308,12 @@ export function openDb(dataDir: string): DB {
   // What their Google login can reach, as of its last fresh account list (session.ts accounts(), 2026-10-22): ad accounts
   // (not managers, not the demo) and manager accounts. NULL = not listed since this was added.
   for (const c of ["ads_accounts", "ads_managers", "ads_accounts_at"]) if (!cols.has(c)) db.exec(`ALTER TABLE users ADD COLUMN ${c} INTEGER`);
+  // Why a fresh account list read nothing (session.ts accounts(), 2026-11-30): Google's code(s), e.g. NOT_ADS_USER,
+  // TWO_STEP_VERIFICATION_NOT_ENROLLED, CUSTOMER_NOT_ENABLED, NOT_GRANTED, or "OTHER: <start of the message>"; and when.
+  // Cleared when a later list reads an account. NULL = readable, or not listed since this was added (39% of users had no
+  // recorded count on 2026-11-30 and the reason wasn't kept anywhere).
+  if (!cols.has("ads_unreadable")) db.exec("ALTER TABLE users ADD COLUMN ads_unreadable TEXT");
+  if (!cols.has("ads_unreadable_at")) db.exec("ALTER TABLE users ADD COLUMN ads_unreadable_at INTEGER");
   // Which manager accounts, as a JSON array of IDs (2026-10-22): logins under one manager are how Free could be multiplied (report.ts sharing).
   if (!cols.has("ads_manager_ids")) db.exec("ALTER TABLE users ADD COLUMN ads_manager_ids TEXT");
   // How many of those ad accounts spent in the last 30 days, and when that was read (session.ts spendActivity, 2026-10-26):
