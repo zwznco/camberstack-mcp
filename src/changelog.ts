@@ -7,6 +7,15 @@ export interface Release { version: string; date: string; summary: string; items
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.52.0", date: "2026-11-30",
+    summary: "New Free accounts get 20 requests a day in place of 10 applied changes a month, and your first day is unlimited.",
+    items: [
+      "A request is each time your AI reads or changes your own Google Ads, Analytics, Tag Manager or Merchant Center data. Search Console, the demo account and checking your plan never count, and the count resets at midnight UTC.",
+      "Your AI hears when a few are left, so it can wrap up, and the stop says when it resets. Plus ($7/month) has no daily limit on one Google Ads account.",
+      "Already on Free? Nothing changes for you: you keep 10 applied changes every 30 days, with reading never limited.",
+    ],
+  },
+  {
     version: "0.51.0", date: "2026-11-29",
     summary: "New: ask \"which of my clients need attention?\" and your AI checks every Google Ads account you manage at once.",
     items: [
