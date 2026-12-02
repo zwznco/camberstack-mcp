@@ -245,6 +245,16 @@ export class DemoAds {
       case "campaign_conversion_goal":
         return CAMPAIGNS.flatMap((c) => CONVERSION_ACTIONS.map((a) => ({ campaign: camp(c.id),
           campaignConversionGoal: goal(`campaignConversionGoals/${c.id}~${a.category}~GOOGLE_HOSTED`, a) })));
+      // Account-level assets: every sample campaign inherits them (none has its own).
+      case "customer_asset":
+        return [
+          { type: "SITELINK", sitelinkAsset: { linkText: "Book Online", description1: "Pick a time that suits you", description2: "Same-day slots" }, finalUrls: ["https://northwindplumbing.example/book"] },
+          { type: "SITELINK", sitelinkAsset: { linkText: "Our Prices", description1: "Upfront, no call-out fee", description2: "See every service" }, finalUrls: ["https://northwindplumbing.example/prices"] },
+          { type: "CALLOUT", calloutAsset: { calloutText: "Licensed & Insured" } },
+          { type: "CALLOUT", calloutAsset: { calloutText: "24/7 Emergency Service" } },
+          { type: "CALL", callAsset: { phoneNumber: "(555) 010-0142" } },
+        ].map((a, i) => ({ asset: { resourceName: `customers/${DEMO_CID}/assets/${7001 + i}`, id: String(7001 + i), policySummary: { approvalStatus: "APPROVED" }, ...a },
+          customerAsset: { resourceName: `customers/${DEMO_CID}/customerAssets/${7001 + i}~${a.type}`, fieldType: a.type, status: "ENABLED", primaryStatus: "ELIGIBLE" } }));
       // Sitelinks a build adds are simulated, so the sample has none to delete.
       case "asset":
       case "bidding_strategy":
@@ -266,7 +276,7 @@ export class DemoAds {
         return Object.entries(LANGUAGES).map(([id, [name, code]]) => ({ languageConstant: { resourceName: `languageConstants/${id}`, id, name, code, targetable: true } }));
       default:
         throw new Error(`The demo account supports these GAQL resources: customer, customer_client, campaign, ad_group, keyword_view, ad_group_criterion, `
-          + `search_term_view, campaign_criterion, ad_group_ad, asset, campaign_asset, shared_set, shared_criterion, campaign_shared_set, user_list, recommendation, `
+          + `search_term_view, campaign_criterion, ad_group_ad, asset, campaign_asset, customer_asset, shared_set, shared_criterion, campaign_shared_set, user_list, recommendation, `
           + `bidding_strategy, conversion_action, customer_conversion_goal, campaign_conversion_goal, shopping_performance_view, product_link, geo_target_constant, language_constant. "${resource}" isn't one of them.`);
     }
   }

@@ -7,6 +7,10 @@ export interface Release { version: string; date: string; summary: string; items
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.54.0", date: "2026-12-02",
+    summary: "Campaign details now show the sitelinks, callouts, call and snippet assets set on the whole account, and which of them serve on the campaign, so your AI sees every asset a campaign's ads can show.",
+  },
+  {
     version: "0.53.0", date: "2026-11-30",
     summary: "Free is 10 applied changes every 30 days again, for everyone. New accounts from 0.52.0 move to it, with no daily request count.",
     items: [

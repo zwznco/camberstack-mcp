@@ -71,7 +71,7 @@ export async function campaignDetails(read: Read, campaignId: string, days: numb
   // run_gaql (2026-10-16 → 11-23). The demo has no per-action split, as conversion_tracking skips it there.
   const byAction = demo ? Promise.resolve(null) : soft(`SELECT campaign.id, segments.conversion_action_name, metrics.conversions, metrics.all_conversions,
         metrics.conversions_value FROM campaign WHERE campaign.id = ${id} AND ${dateRange(days)}`);
-  const [settings, perf, criteria, shared, assets, goals, groups, groupPerf] = await Promise.all([
+  const [settings, perf, criteria, shared, assets, goals, groups, groupPerf, accountAssets] = await Promise.all([
     read(`SELECT campaign.id, campaign.name, campaign.status, campaign.primary_status, campaign.primary_status_reasons, campaign.serving_status,
         campaign.advertising_channel_type, campaign.advertising_channel_sub_type, campaign.bidding_strategy_type,
         campaign.target_spend.cpc_bid_ceiling_micros, campaign.maximize_conversions.target_cpa_micros, campaign.maximize_conversion_value.target_roas,
@@ -104,6 +104,13 @@ export async function campaignDetails(read: Read, campaignId: string, days: numb
         FROM ad_group WHERE campaign.id = ${id} AND ad_group.status != 'REMOVED'`),
     soft(`SELECT campaign.id, ad_group.id, metrics.cost_micros, metrics.clicks, metrics.impressions, metrics.conversions, metrics.conversions_value
         FROM ad_group WHERE campaign.id = ${id} AND ad_group.status != 'REMOVED' AND ${dateRange(days)}`),
+    // Account-level assets the campaign inherits (0.54.0): 40 users read customer_asset with run_gaql in 30 days to 2026-12-02,
+    // 36 of them next to a read of the campaign's own assets (gap audit). Google serves an account-level type on a campaign
+    // only when the campaign has none of its own of that type.
+    soft(`SELECT customer_asset.field_type, customer_asset.status, customer_asset.primary_status, asset.id, asset.type, asset.final_urls,
+        asset.sitelink_asset.link_text, asset.sitelink_asset.description1, asset.sitelink_asset.description2, asset.callout_asset.callout_text,
+        asset.call_asset.phone_number, asset.structured_snippet_asset.header, asset.structured_snippet_asset.values,
+        asset.policy_summary.approval_status FROM customer_asset WHERE customer_asset.status != 'REMOVED'`),
   ]);
   // Primary actions count in `conversions`; secondary ones only in `all_conversions`, so both are kept.
   const actions = ((await byAction) ?? []).map((r) => ({ action: r.segments?.conversionActionName,
@@ -163,18 +170,25 @@ export async function campaignDetails(read: Read, campaignId: string, days: numb
     byGroup.set(k, t);
   }
 
-  const assetRows = (assets ?? []).map((r) => {
-    const a = r.asset ?? {};
+  const assetRow = (link: any, a: any) => {
     const text = a.sitelinkAsset?.linkText ?? a.calloutAsset?.calloutText ?? a.callAsset?.phoneNumber
       ?? (a.structuredSnippetAsset ? `${a.structuredSnippetAsset.header}: ${(a.structuredSnippetAsset.values ?? []).join(", ")}` : null);
     return {
-      field: r.campaignAsset?.fieldType, asset_id: String(a.id), ...(text ? { text } : { type: a.type }),
+      field: link?.fieldType, asset_id: String(a.id), ...(text ? { text } : { type: a.type }),
       ...(a.sitelinkAsset?.description1 ? { description: [a.sitelinkAsset.description1, a.sitelinkAsset.description2].filter(Boolean).join(" / ") } : {}),
       ...(a.finalUrls?.[0] ? { url: a.finalUrls[0] } : {}),
-      ...(r.campaignAsset?.status !== "ENABLED" ? { status: r.campaignAsset?.status } : {}),
+      ...(link?.status !== "ENABLED" ? { status: link?.status } : {}),
       ...(a.policySummary?.approvalStatus && a.policySummary.approvalStatus !== "APPROVED" ? { approval: a.policySummary.approvalStatus } : {}),
     };
-  });
+  };
+  const assetRows = (assets ?? []).map((r) => assetRow(r.campaignAsset, r.asset ?? {}));
+  // A campaign's own enabled assets of a type replace the account's of that type on its ads.
+  const ownTypes = new Set((assets ?? []).filter((r) => r.campaignAsset?.status === "ENABLED").map((r) => r.campaignAsset.fieldType));
+  const accountAssetRows = (accountAssets ?? []).map((r) => ({
+    ...assetRow(r.customerAsset, r.asset ?? {}),
+    serves_here: r.customerAsset?.status === "ENABLED" && !ownTypes.has(r.customerAsset?.fieldType),
+    ...(r.customerAsset?.primaryStatus && !["ELIGIBLE", "UNKNOWN", "UNSPECIFIED"].includes(r.customerAsset.primaryStatus) ? { primary_status: r.customerAsset.primaryStatus } : {}),
+  }));
 
   const bidding: Record<string, unknown> = { strategy: c.biddingStrategyType };
   const cap = c.targetSpend?.cpcBidCeilingMicros ?? c.targetImpressionShare?.cpcBidCeilingMicros;
@@ -230,6 +244,7 @@ export async function campaignDetails(read: Read, campaignId: string, days: numb
       }),
     },
     assets: assetRows,
+    ...(accountAssets == null ? { account_assets: { unavailable: "Google didn't return the account's assets; try again." } } : { account_assets: accountAssetRows }),
     conversion_goals: (goals ?? []).map((r) => ({
       category: r.campaignConversionGoal.category, origin: r.campaignConversionGoal.origin, bids_on_it: !!r.campaignConversionGoal.biddable,
     })),
@@ -239,7 +254,7 @@ export async function campaignDetails(read: Read, campaignId: string, days: numb
       ...(r.adGroup.cpcBidMicros && Number(r.adGroup.cpcBidMicros) > 10_000 ? { max_cpc: micros(r.adGroup.cpcBidMicros) } : {}),
       ...done(byGroup.get(String(r.adGroup.id)) ?? zero()),
     })).sort((a, b) => b.cost - a.cost),
-    note: `Shared negative lists show up to ${NEGATIVES_SHOWN} keywords in all. Assets listed are the campaign's own; account-level assets also show with its ads. Impression shares are percents for the window.`,
+    note: `Shared negative lists show up to ${NEGATIVES_SHOWN} keywords in all. assets are the campaign's own. account_assets are set on the whole account: one serves on this campaign (serves_here) unless the campaign has its own of that field type, and an ad group's own assets of a type replace both on that ad group. Impression shares are percents for the window.`,
   };
 }
 

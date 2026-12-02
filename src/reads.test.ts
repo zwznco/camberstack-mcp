@@ -16,6 +16,19 @@ describe("read tools on the demo account", () => {
     expect(r.performance.cost).toBeGreaterThan(0);
     expect(r.conversion_goals.length).toBeGreaterThan(0);
   });
+  it("campaign_details: account-level assets it inherits, unless it has its own of that type", async () => {
+    const r = await campaignDetails(read, "2001", 30, true);
+    expect((r.account_assets as any[]).map((a) => a.text)).toEqual(expect.arrayContaining(["Book Online", "Licensed & Insured", "(555) 010-0142"]));
+    expect((r.account_assets as any[]).every((a) => a.serves_here)).toBe(true);
+    const own = async (q: string) => /FROM campaign_asset/.test(q)
+      ? [{ campaign: { id: "2001" }, campaignAsset: { fieldType: "CALLOUT", status: "ENABLED" }, asset: { id: "1", calloutAsset: { calloutText: "Own callout" } } }]
+      : read(q);
+    const o = await campaignDetails(own, "2001", 30, true);
+    const by = Object.fromEntries((o.account_assets as any[]).map((a) => [a.text, a.serves_here]));
+    expect(by).toMatchObject({ "Licensed & Insured": false, "Book Online": true });
+    const failed = await campaignDetails(async (q) => (/FROM customer_asset/.test(q) ? Promise.reject(new Error("x")) : read(q)), "2001", 30, true);
+    expect(failed.account_assets).toHaveProperty("unavailable");
+  });
   it("campaign_details: an unknown campaign says where the ids are", async () => {
     await expect(campaignDetails(read, "9999", 30)).rejects.toThrow(/account_overview/);
     await expect(campaignDetails(read, "20 01", 30)).rejects.toThrow(/digits/);
