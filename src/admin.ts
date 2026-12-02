@@ -379,7 +379,7 @@ function historyCard(v: View): string {
     ...REACH_BUCKETS.map(([, , l]) => [l, "r"] as [string, "r"])],
     h.rows.filter((r) => r.calls).map((r) => [esc(r.group), num(r.users), `${num(r.over)}${pct(r.over, r.users)}`, num(r.calls),
       `${num(r.overCalls)}${pct(r.overCalls, r.calls)}`, ...r.buckets.map((b) => num(b))]), "No calls with a date window yet."),
-    `<small title="How far back each call reads (tool_calls.reach_days). Own data only; Search Console left out, since it stays free. Free (from ads) = came from a ChatGPT ad.">${lastW(v.days)} · since ${started}</small>`);
+    `<small title="How far back each call reads (tool_calls.reach_days). Own data only; Search Console left out, since it stays free.">${lastW(v.days)} · since ${started}</small>`);
 }
 
 /** Read-only looks at accounts the plan doesn't cover (account_previews): what the user did next. */

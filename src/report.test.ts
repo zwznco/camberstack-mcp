@@ -319,7 +319,7 @@ describe("windowStart", () => {
 });
 
 describe("history reach", () => {
-  it("groups own-data calls with a window by Free, Free from ads and Paid, leaving out Search Console and the demo", () => {
+  it("groups own-data calls with a window by Free (ad sign-ups included) and Paid, leaving out Search Console and the demo", () => {
     const db = openDb(":memory:");
     const user = db.prepare("INSERT INTO users (id, google_sub, email, plan, stripe_sub, created_at) VALUES (?, ?, ?, ?, ?, ?)");
     user.run("free", "g1", "free@example.com", "free", null, now() - 86400);
@@ -336,8 +336,7 @@ describe("history reach", () => {
     call.run(now() - 60, "paid", 1, "ads,analytics", 400);
     const h = buildReport(db, { days: 7, exclude: [] }).history;
     const by = Object.fromEntries(h.rows.map((r) => [r.group, r]));
-    expect(by.Free).toMatchObject({ users: 1, over: 1, calls: 2, overCalls: 1, buckets: [1, 0, 1, 0, 0] });
-    expect(by["Free (from ads)"]).toMatchObject({ users: 1, over: 0, calls: 1, overCalls: 0, buckets: [0, 1, 0, 0, 0] });
+    expect(by.Free).toMatchObject({ users: 2, over: 1, calls: 3, overCalls: 1, buckets: [1, 1, 1, 0, 0] });
     expect(by.Paid).toMatchObject({ users: 1, over: 1, calls: 1, overCalls: 1, buckets: [0, 0, 0, 0, 1] });
   });
 });
