@@ -7,6 +7,14 @@ export interface Release { version: string; date: string; summary: string; items
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.55.0", date: "2026-12-03",
+    summary: "Search Console finds the right property when your AI names a site the way you'd type it: https://example.com/ for a property listed as https://www.example.com/ or sc-domain:example.com, or a subdomain of a domain property. It used to stop at Google's \"insufficient permission\" error.",
+    items: [
+      "A subdomain such as https://shop.example.com/ is answered from the domain property, with search results limited to that subdomain's pages.",
+      "The result says which property it used, so your AI tells you where the numbers come from. Changes still name the property exactly, as Search Console lists it.",
+    ],
+  },
+  {
     version: "0.54.0", date: "2026-12-02",
     summary: "Campaign details now show the sitelinks, callouts, call and snippet assets set on the whole account, and which of them serve on the campaign, so your AI sees every asset a campaign's ads can show.",
   },

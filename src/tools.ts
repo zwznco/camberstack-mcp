@@ -21,7 +21,7 @@ import { NotGrantedError, grantName } from "./google.js";
 import { adsReport, campaignDetails, conversionTracking, keywordsReport, searchTerms } from "./reads.js";
 
 const SERVER_NAME = "camberstack";
-export const SERVER_VERSION = "0.54.0";
+export const SERVER_VERSION = "0.55.0";
 
 const INSTRUCTIONS = `Camberstack connects the user's Google Ads account.
 Start with list_accounts. With several accounts (an agency's clients, or several brands), accounts_health checks every one at once for what needs attention, without using any of the plan's accounts. Answer the user's questions with account_overview, campaign_details, conversion_tracking, search_terms_report, ads_report and keywords_report; performance_trend (Plus and above) for what changed lately and why; run_gaql (read-only) for anything they don't cover. To change something: propose_changes → show the user the summary and ask for approval → apply_changes.
@@ -180,6 +180,8 @@ export function flagsOf(name: string, result: unknown, previewOf: string | null)
   if (previewOf) f.push(`preview:${previewOf}`);
   if (r.attention && typeof r.attention === "object") f.push(...Object.keys(r.attention).filter((k) => !k.startsWith("more_") && k !== "recommendations_page"));
   if (r.wording_review) f.push("wording_review");
+  // A guessed Search Console property answered by the one that covers it (sc-property.ts, 0.55.0).
+  if (r.site_resolved) f.push("site_resolved");
   if (name === "local_services_report") f.push(r.none ? "lsa_empty" : "lsa_data");
   // accounts_health: which kinds of problem it found, and whether the plan hid some accounts' numbers (the upsell's reach).
   if (name === "accounts_health" && Array.isArray(r.need_attention)) {

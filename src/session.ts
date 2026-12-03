@@ -21,6 +21,7 @@ import { SC_TARGET, ScChangeSchema, resolveScChange, scNoteAfterApply, writeSc, 
 import { DEMO_CID, DEMO_NAME, DEMO_NOTE, DEMO_SITE, DemoAds, DemoSearchConsole, demoPageFetch } from "./demo.js";
 import { fetchPage } from "./fetch-safe.js";
 import { auditSite, type PageFetcher } from "./site-audit.js";
+import { ResolvingSearchConsole, resolutionNote } from "./sc-property.js";
 import { writeFileSync } from "node:fs";
 import { CATALOG_QUERY, FIELD_COLUMNS, catalog, checkGaql, fieldQuery, queryShape } from "./gaql.js";
 import { reportBug, reportError } from "./sentry.js";
@@ -289,7 +290,7 @@ export const dropLimit = (query: string) => query.replace(/\s*\blimit\s+\d+(?=(\
 
 export class UserSession {
   readonly ads: Ads;
-  readonly sc: SearchConsole;
+  readonly sc: ResolvingSearchConsole;
   readonly ga: Analytics;
   readonly merchant: Merchant;
   readonly gtm: TagManager;
@@ -307,7 +308,8 @@ export class UserSession {
     const link = (kind: GrantKind) => () => deps.grantLink?.(kind, user.id) ?? null;
     const google = deps.adsFactory?.(user) ?? new AdsClient(() => this.googleAccessToken(), fetch, link("google-ads"));
     this.ads = routed(google, new DemoAds(deps.db, user.id));
-    this.sc = routedSc(deps.scFactory?.(user) ?? new SearchConsoleClient(() => this.googleAccessToken(), link("search-console")), new DemoSearchConsole(deps.db, user.id));
+    this.sc = new ResolvingSearchConsole(routedSc(deps.scFactory?.(user) ?? new SearchConsoleClient(() => this.googleAccessToken(), link("search-console")),
+      new DemoSearchConsole(deps.db, user.id)), (site) => site === DEMO_SITE);
     this.ga = routedAnalytics(deps.gaFactory?.(user)
       ?? new AnalyticsClient(() => this.googleAccessToken(), link("analytics")), new DemoAnalytics(deps.db, user.id));
     this.merchant = routedMerchant(deps.merchantFactory?.(user)
@@ -1459,6 +1461,11 @@ export class UserSession {
 
   // ---------------------------------------------------------------- Search Console (reads; its changes are proposals)
 
+  /** The demo note, or which property answered when the one asked for wasn't this login's (sc-property.ts). */
+  private scNote(site: string) {
+    return { ...siteNote(site), ...resolutionNote(site, this.sc.resolution(site)) };
+  }
+
   /** Search Console properties this login can read; the demo site only when there are none. */
   async searchConsoleSites() {
     let sites: { siteUrl: string; permissionLevel: string }[];
@@ -1483,7 +1490,7 @@ export class UserSession {
     const prev = priorWindow(cur);
     const [now_, before] = await Promise.all([this.scTotals(site, cur, o.fresh), this.scTotals(site, prev, o.fresh)]);
     return {
-      site, ...siteNote(site),
+      site, ...this.scNote(site),
       current: { window: cur, ...now_ }, previous: { window: prev, ...before },
       change: {
         clicks_pct: pct(now_.clicks, before.clicks), impressions_pct: pct(now_.impressions, before.impressions),
@@ -1518,7 +1525,7 @@ export class UserSession {
     const rows = await this.sc.searchAnalytics(site, { startDate: w.start, endDate: w.end, dimensions: o.dimensions, rowLimit: o.limit,
       ...dataState(o.fresh), ...filterGroups(o) });
     return {
-      site, ...siteNote(site), window: w,
+      site, ...this.scNote(site), window: w,
       rows: rows.map((r) => ({ ...Object.fromEntries(o.dimensions.map((d, i) => [d, r.keys[i]])), ...organicMetrics(r) })),
       note: "Search Console leaves out rare queries for privacy, so query rows don't add up to the site's total clicks."
         + (o.fresh ? " " + FRESH_NOTE : ""),
@@ -1545,7 +1552,7 @@ export class UserSession {
     const up = (a: TrendRow, b: TrendRow) => b.impressions_change - a.impressions_change;
     const down = (a: TrendRow, b: TrendRow) => a.impressions_change - b.impressions_change;
     return {
-      site, ...siteNote(site), current_window: cur, prior_window: prev,
+      site, ...this.scNote(site), current_window: cur, prior_window: prev,
       totals: { current: tCur, prior: tPrev, impressions_pct: pct(tCur.impressions, tPrev.impressions), clicks_pct: pct(tCur.clicks, tPrev.clicks) },
       counts: { queries_current: qCur.rows.length, queries_prior: qPrev.rows.length, compared: queries.length,
         new: queries.filter((r) => r.state === "new").length, lost: queries.filter((r) => r.state === "lost").length },
@@ -1586,7 +1593,7 @@ export class UserSession {
     const questions = rows.filter((r) => QUESTION.test(r.keys[0] ?? "") && r.impressions >= 10)
       .sort((a, b) => b.impressions - a.impressions).map(q);
     return {
-      site, ...siteNote(site), window: w,
+      site, ...this.scNote(site), window: w,
       striking_distance: striking.slice(0, o.limit), striking_distance_total: striking.length,
       snippet_gaps: snippet.slice(0, o.limit), snippet_gaps_total: snippet.length,
       question_queries: questions.slice(0, o.limit), question_queries_total: questions.length,
@@ -1614,7 +1621,7 @@ export class UserSession {
     const tally: Record<string, number> = {};
     for (const r of results) { const k = String(r.coverage_state ?? (r.error ? "error" : "unknown")); tally[k] = (tally[k] ?? 0) + 1; }
     return {
-      site, ...siteNote(site), tally, results,
+      site, ...this.scNote(site), tally, results,
       note: "Each verdict describes Google's last crawl (last_crawl), not the live page: a fix made after that date still shows the old state. "
         + "\"Discovered - currently not indexed\" means Google knows the URL but hasn't spent a crawl on it; \"Crawled - currently not indexed\" "
         + "means it crawled and declined. Google's index-coverage report in the Search Console UI lags this by days. Requesting indexing "
@@ -1626,7 +1633,7 @@ export class UserSession {
   async searchConsoleSitemaps(site: string) {
     const list = await this.sc.sitemaps(site);
     return {
-      site, ...siteNote(site),
+      site, ...this.scNote(site),
       sitemaps: list.map((m) => ({
         path: m.path, last_submitted: m.lastSubmitted ?? null, last_downloaded: m.lastDownloaded ?? null, pending: m.isPending ?? false,
         index: m.isSitemapsIndex ?? false, errors: Number(m.errors ?? 0), warnings: Number(m.warnings ?? 0),
@@ -1641,11 +1648,17 @@ export class UserSession {
    * records. Only properties this login has verified, so the audit never crawls a site the user doesn't control.
    */
   async searchConsoleSiteAudit(site: string, o: { max_pages: number; index_sample: number; limit: number }) {
+    const asked = site;
     if (site !== DEMO_SITE) {
       const entry = (await this.sc.sites()).find((x) => x.siteUrl === site);
       if (!entry || entry.permissionLevel === "siteUnverifiedUser") {
-        throw new Error(`${site} isn't a verified Search Console property of this login. Use a site_url exactly as search_console_sites lists it: `
-          + "the audit only crawls sites the user has verified in Search Console.");
+        // A guessed property (sc-property.ts): audit the verified one that covers it, never an unverified site.
+        const m = await this.sc.resolve(site);
+        if (!m) {
+          throw new Error(`${site} isn't a verified Search Console property of this login. Use a site_url exactly as search_console_sites lists it: `
+            + "the audit only crawls sites the user has verified in Search Console.");
+        }
+        site = m.site;
       }
     }
     const sitemapPaths = await this.sc.sitemaps(site).then((l) => l.map((m) => m.path), () => [] as string[]);
@@ -1653,7 +1666,7 @@ export class UserSession {
       fetch: site === DEMO_SITE ? demoPageFetch : (this.deps.pageFetch ?? fetchPage),
       inspect: (url) => this.sc.inspect(site, url) });
     return {
-      ...siteNote(site), ...result,
+      ...this.scNote(asked), ...result,
       how_to_read: "Fix in this order: broken pages that other pages link to, sitemap entries that fail, redirect, are noindex or name another "
         + "canonical (the sitemap should list only final, indexable URLs), canonical problems, then titles and descriptions. orphans are sitemap "
         + "pages no crawled page links to: Google finds them slowly, so link them from a related page. counts covers everything; each list "

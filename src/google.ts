@@ -9,6 +9,8 @@
  * Nothing else from the Google account is touched.
  */
 
+import { ScPermissionError } from "./sc-property.js";
+
 export const ADS_SCOPE = "https://www.googleapis.com/auth/adwords";
 export const SEARCH_CONSOLE_SCOPE = "https://www.googleapis.com/auth/webmasters";
 /** What sign-in asked for until 0.25.0. Those connections keep reading with it; their first change gets a link to SEARCH_CONSOLE_SCOPE. */
@@ -628,7 +630,7 @@ export class SearchConsoleClient {
       // AIs guess sc-domain:example.com when the user's property is https://www.example.com/ (or the reverse).
       const fix = res.status === 403 && /permission/i.test(msg)
         ? " → use a property exactly as search_console_sites lists it: sc-domain:example.com and https://www.example.com/ are different properties." : "";
-      throw new Error(`Search Console API ${res.status}: ${msg}${fix}`);
+      throw new (fix ? ScPermissionError : Error)(`Search Console API ${res.status}: ${msg}${fix}`);
     }
     return body ? JSON.parse(body) : {};
   }
