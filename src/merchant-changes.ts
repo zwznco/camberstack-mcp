@@ -17,7 +17,7 @@
  * (merchant.ts OverrideStore), and undo restores exactly that.
  */
 import { z } from "zod";
-import { PRODUCTS_SOURCE_NAME, SOURCE_NAME, type Merchant, type Overrides, type ProductKey } from "./merchant.js";
+import { PRODUCTS_SOURCE_NAME, SOURCE_NAME, offerIdIgnoringCase, type Merchant, type Overrides, type ProductKey } from "./merchant.js";
 
 const MC_PREFIX = "mc:";
 export const mcTarget = (accountId: string) => `${MC_PREFIX}${accountId}`;
@@ -139,7 +139,11 @@ function apiValue(attr: Attr, v: unknown, currency: string): unknown {
 }
 
 async function findProduct(m: Merchant, accountId: string, offer: string) {
-  const keys = await m.productKeys(accountId, offer);
+  let keys = await m.productKeys(accountId, offer);
+  if (!keys.length) {
+    const exact = await offerIdIgnoringCase(m, accountId, offer);
+    if (exact) keys = await m.productKeys(accountId, exact);
+  }
   if (!keys.length) throw new Error(`No product with offer_id ${offer} in Merchant Center account ${accountId} (offer_id is the product's ID in the feed).`);
   if (keys.length > 1) {
     throw new Error(`offer_id ${offer} is in ${keys.length} feeds (${keys.map((k) => `${k.contentLanguage}/${k.feedLabel}`).join(", ")}); `
@@ -253,7 +257,7 @@ export async function resolveMcChange(m: Merchant, accountId: string, change: Mc
       }
       const ops: McOp[] = diffs.length ? [{ key: p.key, primary: p.primary, overrides: next, before: p.current }] : [];
       return { ...base, operations: ops,
-        describe: `Product ${change.offer_id} ("${p.title}"): ${diffs.length ? diffs.join("; ") : "already has those values"}${await linkLines(m, accountId, ops)}`,
+        describe: `Product ${p.key.offerId} ("${p.title}"): ${diffs.length ? diffs.join("; ") : "already has those values"}${await linkLines(m, accountId, ops)}`,
         inverse: diffs.length ? { type: "restore_product_overrides", products: [{ key: p.key, primary: p.primary, overrides: p.current }] } : undefined };
     }
     case "exclude_products":
@@ -265,7 +269,7 @@ export async function resolveMcChange(m: Merchant, accountId: string, change: Mc
         const have = new Set((p.attributes.excludedDestinations as string[] | undefined) ?? []);
         const ours = new Set((p.current?.excludedDestinations as string[] | undefined) ?? []);
         const todo = change.destinations.filter((d) => (exclude ? !have.has(d) : ours.has(d)));
-        if (!todo.length) { already.push(offer); continue; }
+        if (!todo.length) { already.push(p.key.offerId); continue; }
         for (const d of todo) (exclude ? ours.add(d) : ours.delete(d));
         const { excludedDestinations: _, ...rest } = p.current ?? {};
         ops.push({ key: p.key, primary: p.primary, before: p.current, overrides: cleaned(ours.size ? { ...rest, excludedDestinations: [...ours] } : rest) });
@@ -283,7 +287,7 @@ export async function resolveMcChange(m: Merchant, accountId: string, change: Mc
     case "clear_product_overrides": {
       const p = await findProduct(m, accountId, change.offer_id);
       return { ...base, operations: p.current ? [{ key: p.key, primary: p.primary, overrides: null, before: p.current }] : [],
-        describe: `Product ${change.offer_id} ("${p.title}"): remove Camberstack's overrides`
+        describe: `Product ${p.key.offerId} ("${p.title}"): remove Camberstack's overrides`
           + (p.current ? ` (${Object.keys(p.current).join(", ")}), so the feed's values apply` : " (it has none)"),
         inverse: p.current ? { type: "restore_product_overrides", products: [{ key: p.key, primary: p.primary, overrides: p.current }] } : undefined };
     }

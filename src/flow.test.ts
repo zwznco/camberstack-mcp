@@ -4070,6 +4070,10 @@ describe("Merchant Center changes on the demo account", () => {
     const missing = await call(owner, "propose_merchant_changes", { account_id: "000000001", changes: [
       { type: "set_product_attributes", offer_id: "NOPE", attributes: { brand: "X" } }] });
     expect(missing.text).toContain("No product with offer_id NOPE");
+    const lower = await call(owner, "propose_merchant_changes", { account_id: "000000001", changes: [
+      { type: "set_product_attributes", offer_id: "nw-gd-34", attributes: { brand: "X" } }] });
+    expect(lower.json.summary).toContain("NW-GD-34");
+    await call(owner, "discard_proposal", { proposal_id: lower.json.proposal_id });
     await call(owner, "apply_changes", { proposal_id: (await call(owner, "undo_changes", { proposal_id: p.json.proposal_id })).json.proposal_id });
   });
 });

@@ -117,6 +117,9 @@ describe("Merchant Center tools on the demo account", () => {
     expect(r.products).toEqual([{ id: "online~en~US~NW-GD-34", offerId: "NW-GD-34", title: expect.any(String), aggregatedReportingContextStatus: "ELIGIBLE_LIMITED",
       itemIssues: [{ type: { code: "missing_gtin", canonicalAttribute: "gtin" }, severity: { aggregatedSeverity: "DEMOTED" }, resolution: "MERCHANT_ACTION" }] }]);
     await expect(productIssues(demo, DEMO_MERCHANT, { offer_id: "nope", examples: 5 })).rejects.toThrow(/No product with offer_id nope/);
+    // Google Ads lowercases item IDs; the feed's own case is found anyway.
+    const lower = await productIssues(demo, DEMO_MERCHANT, { offer_id: "nw-sp-12", examples: 5 }) as any;
+    expect(lower.products[0].offerId).toBe("NW-SP-12");
   });
 
   it("shows the disapproved best sellers' ad clicks stopping (the story the demo tells)", async () => {

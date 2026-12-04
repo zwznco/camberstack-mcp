@@ -323,6 +323,18 @@ export async function listMerchantAccounts(m: Merchant) {
   }
 }
 
+/**
+ * The feed's own spelling of an offer_id given in another case, when exactly one product matches. Google Ads reports
+ * a product's item ID lowercased (shopping_performance_view, listing groups), but Merchant Center matches offer_id
+ * exactly: Shopify's feed IDs are shopify_GB_…, so an ID copied from Ads finds nothing (seen live 2026-12-04).
+ */
+export async function offerIdIgnoringCase(m: Merchant, accountId: string, offer: string): Promise<string | undefined> {
+  const want = offer.toLowerCase();
+  const { rows } = await m.search(accountId, "SELECT id, offer_id FROM product_view", MAX_SCAN);
+  const hits = new Set((rows as { offerId?: string }[]).map((r) => String(r.offerId ?? "")).filter((x) => x !== offer && x.toLowerCase() === want));
+  return hits.size === 1 ? [...hits][0] : undefined;
+}
+
 const SEVERITY_ORDER = ["DISAPPROVED", "DEMOTED", "PENDING"];
 const rank = (s: string) => { const i = SEVERITY_ORDER.indexOf(s); return i < 0 ? SEVERITY_ORDER.length : i; };
 
@@ -332,11 +344,13 @@ const rank = (s: string) => { const i = SEVERITY_ORDER.indexOf(s); return i < 0 
  * product's issues in full instead.
  */
 export async function productIssues(m: Merchant, accountId: string, o: { offer_id?: string; examples: number }) {
-  const where = o.offer_id ? ` WHERE offer_id = '${o.offer_id}'` : "";
-  const [accountIssues, products] = await Promise.all([
-    m.accountIssues(accountId),
-    m.search(accountId, `SELECT id, offer_id, title, aggregated_reporting_context_status, item_issues FROM product_view${where}`, MAX_SCAN),
-  ]);
+  const query = (offer?: string) => m.search(accountId,
+    `SELECT id, offer_id, title, aggregated_reporting_context_status, item_issues FROM product_view${offer ? ` WHERE offer_id = '${offer}'` : ""}`, MAX_SCAN);
+  let [accountIssues, products] = await Promise.all([m.accountIssues(accountId), query(o.offer_id)]);
+  if (o.offer_id && !products.rows.length) {
+    const exact = await offerIdIgnoringCase(m, accountId, o.offer_id);
+    if (exact) products = await query(exact);
+  }
   const account_issues = accountIssues.map((i) => ({ title: i.title, severity: i.severity, ...(i.detail ? { detail: i.detail } : {}),
     ...(i.documentationUri ? { documentation: i.documentationUri } : {}) }));
   if (o.offer_id) {

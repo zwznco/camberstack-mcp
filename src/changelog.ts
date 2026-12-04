@@ -7,6 +7,10 @@ export interface Release { version: string; date: string; summary: string; items
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.55.1", date: "2026-12-04",
+    summary: "Merchant Center finds a product when your AI gives its ID in a different case, such as shopify_gb_… for shopify_GB_…. Google Ads reports product IDs in lowercase, so an ID copied from your ads used to find nothing.",
+  },
+  {
     version: "0.55.0", date: "2026-12-03",
     summary: "Search Console finds the right property when your AI names a site the way you'd type it: https://example.com/ for a property listed as https://www.example.com/ or sc-domain:example.com, or a subdomain of a domain property. It used to stop at Google's \"insufficient permission\" error.",
     items: [
