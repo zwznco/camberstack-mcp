@@ -7,6 +7,10 @@ export interface Release { version: string; date: string; summary: string; items
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.55.2", date: "2026-12-06",
+    summary: "When Google won't open your Google Ads account, your AI now says why and what to do: turn on 2-Step Verification, finish the account's setup in Google Ads, or ask an admin for access. It used to call some of these accounts closed. The first email after you connect says the same, instead of suggesting a question that can't work yet.",
+  },
+  {
     version: "0.55.1", date: "2026-12-04",
     summary: "Merchant Center finds a product when your AI gives its ID in a different case, such as shopify_gb_… for shopify_GB_…. Google Ads reports product IDs in lowercase, so an ID copied from your ads used to find nothing.",
   },

@@ -19,9 +19,10 @@ import { CONTAINER_PATH, DEMO_GTM_ACCOUNT, listContainers, tagManagerSetup } fro
 import { GTM_TARGET, PUBLIC_GTM_CHANGES, PublicGtmChangeSchema } from "./gtm-changes.js";
 import { NotGrantedError, grantName } from "./google.js";
 import { adsReport, campaignDetails, conversionTracking, keywordsReport, searchTerms } from "./reads.js";
+import { nextStep } from "./unreadable.js";
 
 const SERVER_NAME = "camberstack";
-export const SERVER_VERSION = "0.55.1";
+export const SERVER_VERSION = "0.55.2";
 
 const INSTRUCTIONS = `Camberstack connects the user's Google Ads account.
 Start with list_accounts. With several accounts (an agency's clients, or several brands), accounts_health checks every one at once for what needs attention, without using any of the plan's accounts. Answer the user's questions with account_overview, campaign_details, conversion_tracking, search_terms_report, ads_report and keywords_report; performance_trend (Plus and above) for what changed lately and why; run_gaql (read-only) for anything they don't cover. To change something: propose_changes → show the user the summary and ask for approval → apply_changes.
@@ -333,7 +334,11 @@ export function buildServer(session: () => UserSession, log: (c: ToolCall) => vo
           + "accounts_health checks every account at once without taking any, and "
           + `account_overview gives a read-only preview of an account without taking it, once per account every ${ACCOUNT_WINDOW_DAYS} days. The demo account never counts.`,
       } } : {}),
-      ...(s.lastUnreadable.length ? { unreadable: s.lastUnreadable } : {}),
+      // Each with what to do about it (unreadable.ts), so the AI isn't left to read Google's code alone.
+      ...(s.lastUnreadable.length ? { unreadable: s.lastUnreadable.map((u) => {
+        const step = u.grant_url ? null : nextStep(u.error);
+        return step?.model ? { ...u, next_step: step.model } : u;
+      }) } : {}),
       // Results waiting on accounts the plan covers (a locked account's change_results would be refused): result-notes.ts.
       ...s.resultsNote(accounts.filter((a) => counted(a) && (!st.full || st.active.includes(a.customerId))).map((a) => a.customerId), "list_accounts"),
       // Google Ads wasn't granted (connected for Search Console only): one link adds it, nothing to reconnect.

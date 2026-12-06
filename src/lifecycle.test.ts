@@ -72,6 +72,28 @@ describe("lifecycle emails", () => {
     expect(await lc.run()).toBe(0);
   });
 
+  it("tells a first_steps user whose login Google refuses why, not the campaign question (2026-12-06)", async () => {
+    const { db, lc, sent, user } = setup();
+    const refused = (id: string, reason: string) => { user(id, `${id}@example.com`, 3); db.prepare("UPDATE users SET ads_unreadable = ? WHERE id = ?").run(reason, id); };
+    refused("tsv", "TWO_STEP_VERIFICATION_NOT_ENROLLED");
+    refused("setup", "CUSTOMER_NOT_ENABLED");
+    refused("grant", "NOT_GRANTED");
+    refused("other", "OTHER: something we can't name");
+    expect(await lc.run()).toBe(4);
+    const by = Object.fromEntries(sent.map((m) => [m.to[0], m]));
+    expect(by["tsv@example.com"].subject).toBe("Your Google Ads account needs 2-Step Verification");
+    expect(by["tsv@example.com"].text).toContain("myaccount.google.com/security");
+    expect(by["setup@example.com"].text).toContain("setup in Google Ads is");
+    expect(by["grant@example.com"].text).toContain("List my Google Ads accounts");
+    expect(by["other@example.com"].text).toContain("reply and I'll look into it");
+    for (const m of sent) {
+      expect(m.text).not.toContain("last month");
+      expect(m.text).not.toContain("demo");
+      expect(m.html).not.toMatch(/Admin > /);   // escaped
+    }
+    expect(await lc.run()).toBe(0);
+  });
+
   it("doesn't count a run_gaql field lookup as using Camberstack: it reads no account (0.14.0)", async () => {
     const { db, lc, sent, user } = setup();
     const gaql = (userId: string, cid: string | null) =>

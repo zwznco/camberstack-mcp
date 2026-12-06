@@ -3,6 +3,7 @@
  * wrappers over these methods, which keeps them testable with a fake Ads client.
  */
 import { randomUUID } from "node:crypto";
+import { nextStep } from "./unreadable.js";
 import type { DB, ProposalRow, UserRow } from "./db.js";
 import { now } from "./db.js";
 import { decrypt } from "./crypto.js";
@@ -1004,6 +1005,10 @@ export class UserSession {
         + "steps, such as billing, business details and the first campaign it asks for); after that it usually opens within "
         + "minutes, sometimes a few hours. A closed or cancelled account gives the same answer. Ask the user whether it is new: "
         + `if so, they finish setup in Google Ads and you try again after; if not, it is likely closed.${useInstead}`);
+      // Any other reason Google named has its own next step (unreadable.ts): 2-Step Verification read as "closed" (#69617).
+      const step = why && nextStep(why.error);
+      if (why && step?.model) throw new Error(`Account ${customerId} can't be read: Google says ${why.error.slice(0, 300)} `
+        + `${step.model}${useInstead}`);
       if (why) throw new Error(`Account ${customerId} can't be read: Google says ${why.error.slice(0, 300)} `
         + `It is most likely closed or cancelled; don't call it again unless the user reopens it.${useInstead}`);
       const used = this.deps.db.prepare("SELECT max(at) last FROM tool_calls WHERE user_id = ? AND customer_id = ? AND ok = 1")

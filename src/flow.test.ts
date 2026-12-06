@@ -914,6 +914,24 @@ describe("OAuth + MCP end to end", () => {
         expect(closed.text).not.toContain("don't call it again");
         expect(closed.text).toContain("Use Acme (1112223333) instead");
       } finally { ads.listAccessibleCustomers = realList; ads.search = realSearch; }
+      // 2-Step Verification is an open account an admin locked behind 2SV, not a closed one (#69617, 2026-12-05).
+      clearGoogleCache(uid);
+      ads.listAccessibleCustomers = async () => ["1112223333", "5554443333"];
+      ads.search = async (cid: string, qq: string, ...rest: any[]) => {
+        if (cid === "5554443333") throw new Error("Google Ads API 401: TWO_STEP_VERIFICATION_NOT_ENROLLED An account administrator changed this account's authentication settings. To access this Google Ads account, enable 2-Step Verification in your Google account at https://www.google.com/landing/2step.");
+        return (realSearch as any)(cid, qq, ...rest);
+      };
+      try {
+        const tsv = await call(token, "run_gaql", { customer_id: "5554443333", ...q });
+        expect(tsv.isError).toBe(true);
+        expect(tsv.text).toContain("The account is open, not closed");
+        expect(tsv.text).toContain("myaccount.google.com/security");
+        expect(tsv.text).not.toContain("most likely closed");
+        expect(tsv.text).not.toContain("don't call it again");
+        const listed = await call(token, "list_accounts");
+        const entry = listed.json.unreadable.find((u: any) => u.customerId === "5554443333");
+        expect(entry.next_step).toContain("2-Step Verification");
+      } finally { ads.listAccessibleCustomers = realList; ads.search = realSearch; clearGoogleCache(uid); }
     } finally {
       db.prepare("DELETE FROM tool_calls WHERE customer_id IN ('9998887777', '5554443333')").run();
     }

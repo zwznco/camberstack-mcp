@@ -51,6 +51,7 @@ import { ACCOUNT_WINDOW_DAYS, AGENCY_ACCOUNTS, AGENCY_PRICE_LABEL, AGENCY75_ACCO
 import { DEMO_CID } from "./demo.js";
 import { capCounted } from "./session.js";
 import { DEMO_MERCHANT } from "./merchant.js";
+import { nextStep } from "./unreadable.js";
 
 /** Send one email through Resend; throws if it refuses. */
 export async function sendMail(apiKey: string, email: object, f: typeof fetch = fetch, idempotencyKey?: string): Promise<void> {
@@ -131,7 +132,7 @@ const WELCOME_WITHIN = DAY;
 const NOT_USE = "('list_accounts','switch_account','choose_account','search_console_sites','analytics_properties','tag_manager_containers',"
   + "'merchant_accounts','billing','send_feedback','disconnect','change_history','discard_proposal')";
 
-type Due = { kind: Kind; id: string; email: string; days: number; opens?: string; accounts?: number; error?: string; plan?: string; afterAccountEmail?: boolean; noAds?: boolean; stopped?: Stopped | null };
+type Due = { kind: Kind; id: string; email: string; days: number; opens?: string; accounts?: number; error?: string; plan?: string; afterAccountEmail?: boolean; noAds?: boolean; blocked?: string; stopped?: Stopped | null };
 
 /** At most one email per user, by PRIORITY, and none too soon after the user's last email (see the header). */
 function spaced(due: Due[], lastEmail: Map<string, number>, lastSales: Map<string, number>, t: number): Due[] {
@@ -169,11 +170,11 @@ export class Lifecycle {
     const eligible = `u.enc_refresh IS NOT NULL AND u.email_opt_out = 0 AND u.plan = 'free'`;
     const notSent = (k: string) => `NOT EXISTS (SELECT 1 FROM email_log e WHERE e.user_id = u.id AND e.kind = '${k}')`;
     const first = this.d.db.prepare(`SELECT u.id, u.email, u.time_zone, u.created_at,
-      (u.ads_accounts = 0 AND coalesce(u.ads_managers, 0) = 0) no_ads FROM users u WHERE ${eligible}
+      (u.ads_accounts = 0 AND coalesce(u.ads_managers, 0) = 0) no_ads, u.ads_unreadable FROM users u WHERE ${eligible}
       AND u.created_at BETWEEN ? AND ? AND ${notSent("first_steps")}
       AND NOT EXISTS (SELECT 1 FROM tool_calls c WHERE c.user_id = u.id AND c.ok = 1 AND c.error IS NULL AND c.tool NOT IN ${NOT_USE}
         AND NOT (c.tool = 'run_gaql' AND c.customer_id IS NULL))`)  // a run_gaql field lookup reads no account; error set = a notice or grant link, not use
-      .all(t - (15 + GAP_DAYS) * DAY, t - 2 * DAY) as { id: string; email: string; time_zone: string | null; created_at: number; no_ads: number | null }[];
+      .all(t - (15 + GAP_DAYS) * DAY, t - 2 * DAY) as { id: string; email: string; time_zone: string | null; created_at: number; no_ads: number | null; ads_unreadable: string | null }[];
     // Refused a second account by the plan gate (session.ts checkAccount), the last refusal an hour to 30 days ago. A refusal
     // logs as ok since it became a notice (it was ok = 0 before), so it's matched on the text; Merchant ones by their wording.
     // A refusal means they're working on more than one account now (there is no switch since 2026-11-06): the next
@@ -236,7 +237,8 @@ export class Lifecycle {
     const lastSales = latest(SALES_SQL);
     const accountEmailed = new Set(latest("kind IN ('limit_reached','switch_wanted')").keys());
     const due = [
-      ...first.filter(ok).map((u) => ({ kind: "first_steps" as const, id: u.id, email: u.email, days: Math.floor((t - u.created_at) / DAY), noAds: u.no_ads === 1 })),
+      ...first.filter(ok).map((u) => ({ kind: "first_steps" as const, id: u.id, email: u.email, days: Math.floor((t - u.created_at) / DAY), noAds: u.no_ads === 1,
+        blocked: u.ads_unreadable ?? undefined })),
       // Every refusal's text names when another account opens (session.ts refuse: "opens on YYYY-MM-DD"; before 0.29.0 "the next opens YYYY-MM-DD").
       // Both stops by the time it goes: change_limit only, so one upgrade email, not two.
       ...limit.filter((u) => okNow(u) && !atCap.some((c) => c.id === u.id)).map((u) => ({ kind: "limit_reached" as const, id: u.id, email: u.email, days: 0,
@@ -268,7 +270,8 @@ export class Lifecycle {
   }
 
   private render(u: Due): { subject: string; text: string; html: string } {
-    return u.kind === "first_steps" ? (u.noAds ? noAdsAccount(u.days) : firstSteps(u.days))
+    // A login Google refuses (users.ads_unreadable) can't answer the campaign question: say why and what to do instead.
+    return u.kind === "first_steps" ? (u.blocked ? blockedAccount(u.days, u.blocked) : u.noAds ? noAdsAccount(u.days) : firstSteps(u.days))
       : u.kind === "limit_reached" ? limitReached(this.d.baseUrl, this.d.upgradeLink(u.id), u.opens)
       : u.kind === "paid_limit" ? paidLimit(this.d.baseUrl, u.plan === "agency" ? "agency" : u.plan === "pro" ? "pro" : "plus",
         u.plan === "agency" ? this.d.agency75Link?.(u.id) ?? null : u.plan === "pro" ? this.d.agencyLink?.(u.id) ?? null : this.d.upgradeLink(u.id), u.opens)
@@ -408,6 +411,8 @@ export class Lifecycle {
 // ---------------------------------------------------------------- the emails
 
 const p = (s: string) => `<p style="margin:0 0 14px">${s}</p>`;
+/** Plain text (unreadable.ts's paragraphs) into HTML. */
+const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const wrap = (body: string) => `<div style="font:16px/1.55 -apple-system,Segoe UI,Roboto,sans-serif;color:#1c1b19;max-width:560px">${body}</div>`;
 
 function firstSteps(days: number) {
@@ -433,6 +438,24 @@ Camberstack`,
       + p("From there, ask whatever you'd ask about your account: search terms, keywords, budgets. Nothing changes until you approve it.")
       + p(`Rather try it on sample data first? Ask: <em>“Show me Camberstack's demo account.”</em>`)
       + p("If something didn't work when you tried, just reply. I read every email.") + p("Adam<br>Camberstack")),
+  };
+}
+
+/**
+ * first_steps for a login whose account list read nothing because Google refused it (users.ads_unreadable, since 2026-11-30):
+ * the reason's own step from unreadable.ts. Before, these got the campaign question (ads_accounts stays NULL on a refusal).
+ * A reason with no step (a developer-token or other refusal on our side) gets "reply and I'll look", never the campaign question.
+ */
+function blockedAccount(days: number, reason: string) {
+  const step = nextStep(reason);
+  const subject = step?.subject ?? "Google didn't let Camberstack open your Google Ads account";
+  const lead = `You connected Camberstack ${days} days ago, but Google hasn't let it open your Google Ads account, so there's nothing for it to work with yet.`;
+  const body = step?.user ?? "Google refused without a reason Camberstack can fix from here.";
+  const close = step ? "If that's not it, just reply. I read every email." : "Just reply and I'll look into it. I read every email.";
+  return {
+    subject,
+    text: `Hi,\n\n${lead}\n\n${body}\n\n${close}\n\nAdam\nCamberstack`,
+    html: wrap(p("Hi,") + p(lead) + p(esc(body)) + p(close) + p("Adam<br>Camberstack")),
   };
 }
 
