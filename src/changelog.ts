@@ -6,6 +6,7 @@
 export interface Release { version: string; date: string; summary: string; items?: string[] }
 
 export const CHANGELOG: Release[] = [
+  { version: "0.55.4", date: "2026-12-06", summary: "Behind-the-scenes fix to our error reporting. Nothing changes for you." },
   {
     version: "0.55.3", date: "2026-12-06",
     summary: "When your AI writes a Google Ads query Google rejects, the error now points it at what works more often: which fields it can filter on, which field a value belongs to, and the report that has the numbers, so it comes back with the data instead of moving on without it.",

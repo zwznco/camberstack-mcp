@@ -1,6 +1,7 @@
 import * as Sentry from "@sentry/node";
 import { AdsApiError, MerchantApiError, NotConnectedError, NotGrantedError } from "./google.js";
 import { PlanLimitError } from "./plans.js";
+import { ScPermissionError } from "./sc-property.js";
 
 /**
  * Error reporting over the Sentry protocol. Production points it at a self-hosted Bugsink; nothing goes to
@@ -33,7 +34,8 @@ export function initErrorReporting(release: string): void {
 export function isUnexpected(e: unknown): boolean {
   if (e instanceof AdsApiError) return e.status >= 500;
   if (e instanceof MerchantApiError) return e.ours || e.status >= 500;
-  if (e instanceof PlanLimitError || e instanceof NotGrantedError || e instanceof NotConnectedError) return false;
+  // A Search Console 403 on a property the Google account can't read is the user's situation, not a bug.
+  if (e instanceof PlanLimitError || e instanceof NotGrantedError || e instanceof NotConnectedError || e instanceof ScPermissionError) return false;
   return !(e instanceof Error && e.constructor === Error);
 }
 
