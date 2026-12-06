@@ -363,3 +363,58 @@ describe("closest()", () => {
       .toBe("campaign.target_spend.cpc_bid_ceiling_micros");
   });
 });
+
+describe("the 2026-12-06 batch (gaql-reliability open candidates a-d, f)", () => {
+  const R = (name: string, o: Partial<FieldMeta> = {}): FieldMeta => ({ name, category: "RESOURCE", dataType: "MESSAGE", selectable: false, filterable: false, ...o });
+  const A = (name: string, o: Partial<FieldMeta> = {}): FieldMeta => ({ name, category: "ATTRIBUTE", dataType: "STRING", selectable: true, filterable: true, ...o });
+  const mk = (...fs: FieldMeta[]): Catalog => new Map(fs.map((f) => [f.name, f]));
+
+  it("(a) names what can filter when a field can't be used in WHERE", () => {
+    const c = mk(R("change_event"), A("change_event.change_resource_name", { filterable: false }), A("change_event.change_date_time", { dataType: "DATE" }),
+      A("change_event.change_resource_type", { dataType: "ENUM", enumValues: ["CAMPAIGN", "AD_GROUP"] }));
+    const m = checkGaql("SELECT change_event.change_resource_name FROM change_event WHERE change_event.change_resource_name = 'x'", c)[0]!;
+    expect(m).toContain("can't be used in WHERE. change_event can filter on: change_event.change_date_time, change_event.change_resource_type");
+    expect(m).toContain("Or select change_event.change_resource_name and pick the rows");
+  });
+
+  it("(b) offers no per-row view the query didn't name, only resources tied to it", () => {
+    const m = { name: "metrics.search_budget_lost_impression_share", category: "METRIC", dataType: "DOUBLE", selectable: true, filterable: true } as FieldMeta;
+    const hour = { name: "segments.hour", category: "SEGMENT", dataType: "INT32", selectable: true, filterable: true } as FieldMeta;
+    const c = mk(m, hour, A("ad_group.name"),
+      R("ad_group", { attributeResources: ["campaign", "customer"], segments: ["segments.hour"] }),
+      R("campaign", { attributeResources: ["customer"], metrics: [m.name], segments: ["segments.hour"] }),
+      R("customer", { metrics: [m.name], segments: ["segments.hour"] }),
+      R("hotel_group_view", { attributeResources: ["ad_group", "campaign", "customer"], metrics: [m.name], segments: ["segments.hour"] }),
+      R("keyword_view", { attributeResources: ["ad_group", "campaign", "customer"] }));
+    const lost = checkGaql(`SELECT ad_group.name, ${m.name} FROM ad_group`, c)[0]!;
+    expect(lost).toContain("query it FROM campaign or FROM customer.");
+    expect(lost).not.toContain("hotel");
+    // segments.hour FROM keyword_view keeps ad_group, which keyword_view carries.
+    expect(checkGaql("SELECT segments.hour FROM keyword_view", c)[0]).toContain("FROM campaign or FROM customer or FROM ad_group");
+  });
+
+  it("(c) says which value holds a resource a bad enum value names", () => {
+    const c = mk(R("change_event"), R("bidding_strategy"), R("campaign"), A("campaign.bidding_strategy", { dataType: "RESOURCE_NAME" }),
+      A("change_event.change_resource_type", { dataType: "ENUM", enumValues: ["AD_GROUP", "CAMPAIGN", "CAMPAIGN_BUDGET"] }));
+    expect(checkGaql("SELECT change_event.change_resource_type FROM change_event WHERE change_event.change_resource_type = BIDDING_STRATEGY", c)[0])
+      .toContain("bidding_strategy is set on campaign (campaign.bidding_strategy): use CAMPAIGN.");
+  });
+
+  it("(d) names the field a bad enum value belongs to, linked resources first", () => {
+    const ft = ["BUSINESS_NAME", "BUSINESS_LOGO", "SITELINK"];
+    const c = mk(R("asset"), A("asset.type", { dataType: "ENUM", enumValues: ["IMAGE", "TEXT", "SITELINK"] }),
+      R("campaign_asset", { attributeResources: ["asset", "campaign"] }), A("campaign_asset.field_type", { dataType: "ENUM", enumValues: ft }),
+      R("ad_group_ad_asset_view", { attributeResources: ["asset"] }), A("ad_group_ad_asset_view.field_type", { dataType: "ENUM", enumValues: ft }),
+      R("ad_group"), A("ad_group.excluded_parent_asset_field_types", { dataType: "ENUM", enumValues: ft, isRepeated: true }));
+    const m = checkGaql("SELECT asset.type FROM asset WHERE asset.type IN (BUSINESS_NAME, BUSINESS_LOGO)", c)[0]!;
+    expect(m).toContain("They're values of campaign_asset.field_type (FROM campaign_asset), ad_group_ad_asset_view.field_type");
+    expect(m.indexOf("excluded_parent")).toBeGreaterThan(m.indexOf("ad_group_ad_asset_view"));
+  });
+
+  it("(f) puts experiment.experiment_id first when listing the fields around experiment.id", () => {
+    const c = mk(R("experiment"), A("experiment.name"), A("experiment.description"), A("experiment.experiment_id", { dataType: "INT64" }),
+      R("customer"), A("customer.id", { dataType: "INT64" }));
+    const m = checkGaql("SELECT experiment.id, experiment.name FROM experiment", c)[0]!;
+    expect(m).toContain("without it, the rest runs. Most likely experiment.experiment_id.");
+  });
+});

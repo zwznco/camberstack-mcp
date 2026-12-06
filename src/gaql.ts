@@ -149,10 +149,14 @@ export function checkGaql(query: string, cat: Catalog): string[] {
         // Except the same distinctive name on another path, which is the answer: asset.sitelink_asset.final_urls is asset.final_urls.
         const pool = [...cat.values()].filter((x) => x.category !== "RESOURCE");
         const near = closest(name, pool.filter(usable).map((x) => x.name));
+        // experiment.id is experiment.experiment_id: closest() leads with that, and fieldsAround buried it 16th in an
+        // alphabetical list, unretried 3 times by one user (prod, 2026-12-03/04).
+        const ownName = name.split(".").length > 1 ? `${name.split(".").slice(0, -1).join(".")}.${name.split(".").at(-2)}_${name.split(".").at(-1)}` : "";
         const around = name.split(".").at(-1)!.includes("_") && near.some((c) => sameLeaf(c, name)) ? null : fieldsAround(name, cat, usable);
         if (around) {
           const same = sameElsewhere(name, p.from, cat, said);
-          issues.push(listed.has(around) ? `${name} doesn't exist either.${same ? ` ${same}` : ""}` : `${name} doesn't exist.${same ? ` ${same}` : ""} ${around}`);
+          const likely = near[0] === ownName ? ` Most likely ${ownName}.` : "";
+          issues.push(listed.has(around) ? `${name} doesn't exist either.${likely}${same ? ` ${same}` : ""}` : `${name} doesn't exist.${likely}${same ? ` ${same}` : ""} ${around}`);
           listed.add(around);
           unknown.add(issues.at(-1)!);
           continue;
@@ -182,7 +186,15 @@ export function checkGaql(query: string, cat: Catalog): string[] {
         continue;
       }
       if (clause === "SELECT" && f.selectable === false) issues.push(`${name} can't be selected.`);
-      if (clause === "WHERE" && f.filterable === false) issues.push(`${name} can't be used in WHERE.`);
+      // Name what can filter instead, and the way round it: the bare "can't be used in WHERE" on change_event.change_resource_name
+      // left 3 users with no next step (prod, 2026-11-25 → 12-02).
+      if (clause === "WHERE" && f.filterable === false) {
+        // Only a resource's own field has siblings worth naming: a segment's would be the FROM's (keyword_view.resource_name).
+        const res = name.split(".")[0]!;
+        const can = f.category !== "ATTRIBUTE" ? [] : [...cat.values()].filter((x) => x.category === "ATTRIBUTE" && x.name.split(".").length === 2 && x.name.startsWith(`${res}.`)
+          && x.filterable !== false && usable(x)).map((x) => x.name);
+        issues.push(`${name} can't be used in WHERE${can.length ? `. ${res} can filter on: ${fit(can)}` : ""}. Or select ${name} and pick the rows you want from the results.`);
+      }
       if (clause === "ORDER BY" && f.sortable === false) issues.push(`${name} can't be used in ORDER BY.`);
       if (!usable(f)) {
         // A field the FROM resource carries as its own (segments.search_term FROM campaign_search_term_view is
@@ -203,16 +215,16 @@ export function checkGaql(query: string, cat: Catalog): string[] {
     }
   }
   // The same field in SELECT and ORDER BY gave the same line twice.
-  const all = [...new Set([...issues, ...enumIssues(query, cat)])];
+  const all = [...new Set([...issues, ...enumIssues(query, cat, from)])];
   // One unknown field and nothing else: say the rest stands. The model dropped a valid query over one bad field (prod, 2026-10-26).
   if (all.length === 1 && unknown.has(all[0]!) && p.select.length > 1) {
-    all[0] = all[0]!.replace(/\. (Drop it|Closest|Same field|Fields under|Select)/, (_, w: string) => `, and nothing else in this query is flagged: without it, the rest runs. ${w}`);
+    all[0] = all[0]!.replace(/\. (Most likely|Drop it|Closest|Same field|Fields under|Select)/, (_, w: string) => `, and nothing else in this query is flagged: without it, the rest runs. ${w}`);
   }
   return all;
 }
 
 /** An enum literal in WHERE that isn't one of the field's values (Google only says BAD_ENUM_CONSTANT): name the values it takes. */
-function enumIssues(query: string, cat: Catalog): string[] {
+function enumIssues(query: string, cat: Catalog, from?: FieldMeta): string[] {
   const where = /\bWHERE\b([\s\S]*?)(?:\bORDER BY\b|\bLIMIT\b|\bPARAMETERS\b|$)/i.exec(query)?.[1] ?? "";
   const issues: string[] = [];
   const COND = /\b([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)+)\s*(?:!=|=|NOT\s+IN|IN)\s*(\([^)]*\)|'[^']*'|"[^"]*"|[A-Z][A-Z0-9_]*)/gi;
@@ -223,10 +235,49 @@ function enumIssues(query: string, cat: Catalog): string[] {
     const bad = given.filter((v) => !values.includes(v));
     if (!bad.length) continue;
     const valid = values.filter((v) => v !== "UNKNOWN" && v !== "UNSPECIFIED");
-    issues.push(`${bad.map((v) => `'${v}'`).join(", ")} ${bad.length > 1 ? "aren't values" : "isn't a value"} of ${name}. It takes: `
-      + `${valid.slice(0, 40).join(", ")}${valid.length > 40 ? ", …" : ""}.`);
+    issues.push(`${bad.map((v) => `'${v}'`).join(", ")} ${bad.length > 1 ? "aren't values" : "isn't a value"} of ${name}.`
+      + elsewhereEnum(name!, bad, cat, from) + heldBy(bad, valid, cat)
+      + ` It takes: ${valid.slice(0, 40).join(", ")}${valid.length > 40 ? ", …" : ""}.`);
   }
   return issues;
+}
+
+/**
+ * The fields the bad values do belong to: asset.type IN (BUSINESS_NAME, BUSINESS_LOGO) are *_asset.field_type values, and
+ * the list of asset.type's values alone got a resend of the same values, then nothing (prod, 2026-12-02). Fields this FROM
+ * can use first, then the same last part (field_type), up to four.
+ */
+function elsewhereEnum(name: string, bad: string[], cat: Catalog, from?: FieldMeta): string {
+  const hits = [...cat.values()].filter((x) => x.name !== name && x.filterable !== false && x.enumValues?.length && bad.every((v) => x.enumValues!.includes(v)));
+  if (!hits.length) return "";
+  // Usable here, then on a resource that can also select this FROM's fields (campaign_asset carries asset), then not a
+  // view, then a single value, not a list (excluded_parent_asset_field_types).
+  const linked = (x: FieldMeta) => !!from && (cat.get(x.name.split(".")[0]!)?.attributeResources ?? []).includes(from.name);
+  const rank = (x: FieldMeta) => (from && fromAllows(from, x) ? 0 : 8) + (linked(x) ? 0 : 4) + (x.name.split(".")[0]!.endsWith("_view") ? 2 : 0) + (x.isRepeated ? 1 : 0);
+  const pick = hits.sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)).slice(0, 4).map((x) => from && fromAllows(from, x) ? x.name : ownFrom(x.name, cat));
+  return ` ${bad.length > 1 ? "They're values" : "It's a value"} of ${pick.join(", ")}.`;
+}
+
+/**
+ * A value naming a resource that another value's resource holds: change_resource_type = BIDDING_STRATEGY isn't logged as
+ * such, but campaign.bidding_strategy is a campaign field, so its changes show as CAMPAIGN (12 calls / 5 users, 2026-11).
+ */
+function heldBy(bad: string[], valid: string[], cat: Catalog): string {
+  const said: string[] = [];
+  for (const v of bad) {
+    const r = v.toLowerCase();
+    if (cat.get(r)?.category !== "RESOURCE") continue;
+    const holders = valid.filter((w) => cat.get(`${w.toLowerCase()}.${r}`)?.category === "ATTRIBUTE");
+    if (holders.length) said.push(` ${r} is set on ${holders.map((w) => `${w.toLowerCase()} (${w.toLowerCase()}.${r})`).join(" or ")}: use ${holders.join(" or ")}.`);
+  }
+  return said.join("");
+}
+
+/** Names joined up to LIST_CHARS, then "…". */
+function fit(names: string[]): string {
+  const out: string[] = [];
+  for (const n of names) { if ([...out, n].join(", ").length > LIST_CHARS) { out.push("…"); break; } out.push(n); }
+  return out.join(", ");
 }
 
 /** Whether a query FROM `from` can use field `f`: its own attributes, its attribute resources', and its metrics and segments. */
@@ -359,14 +410,16 @@ function whereFrom(f: FieldMeta, cat: Catalog, from: string, fields: string[] = 
   // fits is named by the query's own fields: ad_group_criterion.keyword.text → keyword_view.
   const grain = f.category !== "ATTRIBUTE"
     ? ok.filter((r) => r.endsWith("_view") && (cat.get(r)!.attributeResources ?? []).includes(from)) : [];
-  if (grain.length) {
-    const parts = new Set(fields.filter((n) => n.startsWith(`${from}.`)).map((n) => n.split(".")[1]!));
-    const stem = (r: string) => r.replace(/_view$/, "");
-    // An exact name first: ad_group_criterion.keyword is keyword_view, and display_keyword_view only after it. With none
-    // named, keyword_view leads: catalog order left it out of the first four (dev, 2026-10-22).
-    const exact = grain.filter((r) => parts.has(stem(r)));
-    const near = grain.filter((r) => !exact.includes(r) && [...parts].some((x) => stem(r).endsWith(`_${x}`) || x.endsWith(`_${stem(r)}`)));
-    const named = [...exact, ...near];
+  const parts = new Set(fields.filter((n) => n.startsWith(`${from}.`)).map((n) => n.split(".")[1]!));
+  const stem = (r: string) => r.replace(/_view$/, "");
+  // An exact name first: ad_group_criterion.keyword is keyword_view, and display_keyword_view only after it. With none
+  // named, keyword_view leads: catalog order left it out of the first four (dev, 2026-10-22).
+  const exact = grain.filter((r) => parts.has(stem(r)));
+  const near = grain.filter((r) => !exact.includes(r) && [...parts].some((x) => stem(r).endsWith(`_${x}`) || x.endsWith(`_${stem(r)}`)));
+  const named = [...exact, ...near];
+  // With no view named and no keyword_view, a per-row view is a guess: search_budget_lost_impression_share FROM ad_group was
+  // offered hotel_group_view and travel_activity_group_view, which only those verticals have (5 cases / 3+ users, 2026-11).
+  if (grain.length && (named.length || grain.includes("keyword_view"))) {
     const rest = ["keyword_view"].filter((r) => grain.includes(r) && !named.includes(r));
     const pick = [...named, ...rest, ...grain.filter((r) => !named.includes(r) && !rest.includes(r))].slice(0, named.length || 4);
     return `; query it FROM ${pick.join(" or FROM ")}, ${pick.length > 1 ? "each keeping" : "which keeps"} one row per ${from}, with its fields`;
@@ -381,7 +434,11 @@ function whereFrom(f: FieldMeta, cat: Catalog, from: string, fields: string[] = 
   // The field's own resource, then campaign and customer, then the rest: catalog order alone led with niche views
   // (ad_group_ad_asset_view) ahead of campaign.
   const lead = [...(own && ok.includes(own) ? [own] : []), ...["campaign", "customer"].filter((r) => r !== own && ok.includes(r))];
-  const pick = [...lead, ...ok.filter((r) => !lead.includes(r))].slice(0, 4);
+  // Padding to four in catalog order added hotel_group_view / hotel_performance_view / travel views (5 cases, 2026-11): pad only
+  // with resources tied to this query, those its FROM carries (ad_group for keyword_view) or that carry the field's own resource.
+  const fromRes = cat.get(from)?.attributeResources ?? [];
+  const tied = ok.filter((r) => !lead.includes(r) && (fromRes.includes(r) || (!!own && (cat.get(r)?.attributeResources ?? []).includes(own))));
+  const pick = lead.length ? [...lead, ...tied].slice(0, 4) : ok.slice(0, 4);
   return pick.length ? `; query it FROM ${pick.join(" or FROM ")}` : "";
 }
 
