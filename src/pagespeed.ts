@@ -10,7 +10,14 @@
 
 import type { DB } from "./db.js";
 
-/** Pages a user may test a day. Everyone shares the Cloud project's 25,000 a day; checking a few landing pages is ~5-20. */
+/** Pages a user may test a day. Everyone shares the Cloud project's 25,000 a day; checking a few landing pages is ~5-20.
+ *  A guard against one runaway AI draining the shared pool, not a plan limit: the same on every plan, and no upgrade lifts
+ *  it. Don't raise it to fix whole-site sweeps: all users together tested 907 pages 2026-11-05..12-07, nowhere near the
+ *  pool, and the trouble at 100 is scheduling. An AI sweeping a site (~100 pages, 2026-12-07) sends 20-30 calls at once,
+ *  ~31 fail waiting for MAX_IN_FLIGHT, it retries, and it spends the 100 on near-duplicates (each page's language copy).
+ *  Planned fix, inside both limits: a call that takes the whole list (or a sitemap), says up front what fits in today's
+ *  pages, tests one page per template and ad landing pages first, runs MAX_IN_FLIGHT at a time on the server, and returns
+ *  a site-wide summary. First step: take ~25 URLs, test what fits in CALL_MS, and hand back a continue token. */
 export const DAILY_PAGES = 100;
 
 const PSI = "https://www.googleapis.com/pagespeedonline/v5/runPagespeed";
