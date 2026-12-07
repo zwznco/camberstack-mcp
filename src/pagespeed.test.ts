@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DAILY_PAGES, MAX_IN_FLIGHT, PageSpeedClient, isDemoUrl, summarize } from "./pagespeed.js";
+import { DAILY_PAGES, MAX_IN_FLIGHT, MAX_URLS, PageSpeedClient, isDemoUrl, summarize } from "./pagespeed.js";
 import { openDb } from "./db.js";
 
 /** The parts of a PageSpeed Insights v5 response pagespeed.ts reads (Lighthouse 12 shape). */
@@ -106,7 +106,7 @@ describe("landing page speed", () => {
     expect(url).not.toContain("key=");
   });
 
-  it("caps real pages per user per day, counting none that were refused and no demo pages", async () => {
+  it("caps real pages per user per day: tests what's left, hands back the rest, counts no demo pages", async () => {
     const db = openDb(":memory:");
     let calls = 0;
     const f = (async () => { calls++; return new Response(JSON.stringify(psi())); }) as unknown as typeof fetch;
@@ -115,8 +115,11 @@ describe("landing page speed", () => {
     const five = Array.from({ length: 5 }, (_, i) => `https://shop.test/p${i}`);
     for (let i = 0; i < DAILY_PAGES / 5 - 1; i++) await run(five);
     await run(["https://shop.test/a", "https://shop.test/b", "https://northwind-plumbing.example/"]);
-    await expect(run(five)).rejects.toThrow(`Daily page speed limit reached: ${DAILY_PAGES - 3} of ${DAILY_PAGES} pages tested today (UTC); 3 left`);
-    await run(["https://shop.test/c", "https://shop.test/d", "https://shop.test/e"]);
+    const partial = await run(five);  // 3 left: tests the first 3, hands back 2
+    expect(partial.pages).toHaveLength(3);
+    expect(partial.remaining).toEqual(five.slice(3));
+    expect(partial.note).toContain("2 page(s) in remaining are over today's page speed limit");
+    expect(partial.note).toContain("0 left after this call");
     await expect(run(["https://shop.test/f"])).rejects.toThrow("resets at midnight UTC");
     await run(["https://northwind-plumbing.example/"]);  // the demo is never capped
     await run(["https://shop.test/x"], "u2");  // per user
@@ -181,13 +184,14 @@ describe("a burst of tests (prod 2026-11-19: 28 at once, Google turned every one
     expect(out.flatMap((o) => o.pages).every((p) => !p.error)).toBe(true);
   });
 
-  it("gives up on a page that waits too long, says why, and doesn't count it", async () => {
+  it("gives up on a page that waits too long behind another call, says why, hands it back, and doesn't count it", async () => {
     const db = openDb(":memory:");
     const f = (async () => { await new Promise((r) => setTimeout(r, 60)); return new Response(JSON.stringify(psi())); }) as unknown as typeof fetch;
-    const c = new PageSpeedClient(undefined, f, db, { inFlight: 2, queueMs: 20, retryMs: 1, callMs: 60_000 });
-    const out = await c.check(["https://shop.test/a", "https://shop.test/b", "https://shop.test/c"], { strategy: "mobile", fixes: 1, token: async () => "t", userId: "u1" });
-    expect(out.pages.filter((p) => !p.error)).toHaveLength(2);
-    expect(out.pages[2]!.error).toMatch(/^Not tested: .*didn't count against the daily limit/);
+    const c = new PageSpeedClient(undefined, f, db, { inFlight: 2, queueMs: 20, retryMs: 1, callMs: 60_000, startMinMs: 0 });
+    const call = (urls: string[]) => c.check(urls, { strategy: "mobile", fixes: 1, token: async () => "t", userId: "u1" });
+    const [, out] = await Promise.all([call(["https://shop.test/a", "https://shop.test/b"]), call(["https://shop.test/c", "https://shop.test/d"])]
+      .map((p) => p.catch((e: Error) => ({ pages: [], remaining: [], note: e.message }))));
+    expect(out.note).toMatch(/Not tested: .*didn't count against the daily limit, and it's in remaining/);
     expect(usage(db)).toBe(2);
   });
 
@@ -229,5 +233,44 @@ describe("a burst of tests (prod 2026-11-19: 28 at once, Google turned every one
     expect(err).toContain("Google turned away the mobile test of https://shop.test/a");
     expect(err).toContain("says nothing about the page");
     expect(usage(db)).toBe(1);  // bad.test was tested (Google couldn't load it); shop.test/a never was
+  });
+});
+
+describe("a whole site in one call (prod 2026-12-07: ~30 parallel calls for ~100 pages, 31 failed waiting for a slot)", () => {
+  const slow = (ms: number) => ((_u: string, init: RequestInit) => new Promise<Response>((res, rej) => {
+    const t = setTimeout(() => res(new Response(JSON.stringify(psi()))), ms);
+    init.signal!.addEventListener("abort", () => { clearTimeout(t); rej(init.signal!.reason); });
+  })) as unknown as typeof fetch;
+  const usage = (db: ReturnType<typeof openDb>) => (db.prepare("SELECT pages FROM pagespeed_usage WHERE user_id = 'u1'").get() as { pages: number }).pages;
+
+  it("takes up to MAX_URLS pages", () => expect(MAX_URLS).toBe(25));
+
+  it("tests what fits in the call, MAX_IN_FLIGHT at a time, and hands back the rest unstarted and uncounted", async () => {
+    const db = openDb(":memory:");
+    let now = 0, peak = 0, calls = 0;
+    const base = slow(30);
+    const f = (async (u: string, i: RequestInit) => { calls++; peak = Math.max(peak, ++now); try { return await base(u, i); } finally { now--; } }) as unknown as typeof fetch;
+    const c = new PageSpeedClient(undefined, f, db, { inFlight: 4, queueMs: 1000, retryMs: 1, callMs: 100, startMinMs: 40 });
+    const urls = Array.from({ length: 20 }, (_, i) => `https://shop.test/p${i}`);
+    const out = await c.check(urls, { strategy: "mobile", fixes: 1, token: async () => "t", userId: "u1" });
+    expect(peak).toBe(4);
+    expect(out.pages.every((p) => !p.error)).toBe(true);
+    expect(out.pages.length).toBe(calls);          // nothing started that didn't finish
+    expect(out.pages.length).toBeLessThan(20);
+    expect(out.remaining).toEqual(urls.slice(out.pages.length));  // in order, ready to send back
+    expect(out.note).toContain("Call again with remaining as urls, one call at a time");
+    expect(usage(db)).toBe(out.pages.length);      // only tested pages count
+  });
+
+  it("finishes a site by calling again with remaining, with no failures", async () => {
+    const c = new PageSpeedClient(undefined, slow(5), openDb(":memory:"), { inFlight: 4, queueMs: 1000, retryMs: 1, callMs: 40, startMinMs: 15 });
+    let urls: string[] | undefined = Array.from({ length: 25 }, (_, i) => `https://shop.test/p${i}`);
+    const tested: string[] = [];
+    for (let n = 0; urls && n < 20; n++) {
+      const out = await c.check(urls, { strategy: "mobile", fixes: 1, token: async () => "t", userId: "u1" });
+      expect(out.pages.every((p) => !p.error)).toBe(true);
+      tested.push(...out.pages.map(() => "x")); urls = out.remaining;
+    }
+    expect(tested).toHaveLength(25);
   });
 });

@@ -14,7 +14,7 @@ import { ACCOUNT_WINDOW_DAYS, DAILY_LIMIT_PREFIX, AGENCY_ACCOUNTS, AGENCY75_ACCO
 import { DEMO_SITE } from "./demo.js";
 import { isDemo, type Account, type ScWindowOpts, type UserSession } from "./session.js";
 import { isUnexpected, reportError } from "./sentry.js";
-import { PageSpeedClient, type Strategy } from "./pagespeed.js";
+import { MAX_URLS, PageSpeedClient, type Strategy } from "./pagespeed.js";
 import { CONTAINER_PATH, DEMO_GTM_ACCOUNT, listContainers, tagManagerSetup } from "./gtm.js";
 import { GTM_TARGET, PUBLIC_GTM_CHANGES, PublicGtmChangeSchema } from "./gtm-changes.js";
 import { NotGrantedError, grantName } from "./google.js";
@@ -22,7 +22,7 @@ import { adsReport, campaignDetails, conversionTracking, keywordsReport, searchT
 import { nextStep } from "./unreadable.js";
 
 const SERVER_NAME = "camberstack";
-export const SERVER_VERSION = "0.55.4";
+export const SERVER_VERSION = "0.56.0";
 
 const INSTRUCTIONS = `Camberstack connects the user's Google Ads account.
 Start with list_accounts. With several accounts (an agency's clients, or several brands), accounts_health checks every one at once for what needs attention, without using any of the plan's accounts. Answer the user's questions with account_overview, campaign_details, conversion_tracking, search_terms_report, ads_report and keywords_report; performance_trend (Plus and above) for what changed lately and why; run_gaql (read-only) for anything they don't cover. To change something: propose_changes → show the user the summary and ask for approval → apply_changes.
@@ -671,11 +671,11 @@ export function buildServer(session: () => UserSession, log: (c: ToolCall) => vo
 
   tool("landing_page_speed", {
     title: "Landing page speed (PageSpeed Insights)",
-    description: "Google PageSpeed Insights: whether real visitors get a fast page (Core Web Vitals from Chrome, last 28 days), a Lighthouse "
+    description: "Google PageSpeed Insights: whether real visitors get a fast page (Core Web Vitals, last 28 days), a Lighthouse "
       + "score, and the fixes worth most. Use it on ad landing pages (from landing_page_view or analytics_landing_pages) when clicks don't convert; "
-      + "landing-page experience is part of Quality Score. Any public URL. Takes 10-40s. Changes nothing.",
+      + "landing-page experience is part of Quality Score. Any public URL. Send a whole site at once; the rest come back in remaining. Changes nothing.",
     inputSchema: {
-      urls: z.array(z.string().url().max(2000).regex(/^https?:\/\//i, "http(s) URLs only")).min(1).max(5).describe("Page URLs, up to 5"),
+      urls: z.array(z.string().url().max(2000).regex(/^https?:\/\//i, "http(s) URLs only")).min(1).max(MAX_URLS).describe("Page URLs"),
       strategy: z.enum(["mobile", "desktop"]).default("mobile").describe("Device to test as"),
       fixes: z.number().int().min(0).max(15).default(5).describe("Fixes per page"),
     },

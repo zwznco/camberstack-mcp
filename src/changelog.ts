@@ -6,6 +6,13 @@
 export interface Release { version: string; date: string; summary: string; items?: string[] }
 
 export const CHANGELOG: Release[] = [
+  {
+    version: "0.56.0", date: "2026-12-07",
+    summary: "Page speed checks handle a whole site: your AI can send up to 25 pages in one call, and Camberstack tests them a few at a time and hands back the ones still to do, instead of your AI firing many calls at once and most of them failing.",
+    items: [
+      "Near the daily limit (100 pages a day, the same on every plan), a call tests the pages that fit and returns the rest, rather than testing none. Your AI hears how many are left and when the limit resets.",
+    ],
+  },
   { version: "0.55.4", date: "2026-12-06", summary: "Behind-the-scenes fix to our error reporting. Nothing changes for you." },
   {
     version: "0.55.3", date: "2026-12-06",

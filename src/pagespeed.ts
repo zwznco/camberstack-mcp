@@ -13,11 +13,10 @@ import type { DB } from "./db.js";
 /** Pages a user may test a day. Everyone shares the Cloud project's 25,000 a day; checking a few landing pages is ~5-20.
  *  A guard against one runaway AI draining the shared pool, not a plan limit: the same on every plan, and no upgrade lifts
  *  it. Don't raise it to fix whole-site sweeps: all users together tested 907 pages 2026-11-05..12-07, nowhere near the
- *  pool, and the trouble at 100 is scheduling. An AI sweeping a site (~100 pages, 2026-12-07) sends 20-30 calls at once,
- *  ~31 fail waiting for MAX_IN_FLIGHT, it retries, and it spends the 100 on near-duplicates (each page's language copy).
- *  Planned fix, inside both limits: a call that takes the whole list (or a sitemap), says up front what fits in today's
- *  pages, tests one page per template and ad landing pages first, runs MAX_IN_FLIGHT at a time on the server, and returns
- *  a site-wide summary. First step: take ~25 URLs, test what fits in CALL_MS, and hand back a continue token. */
+ *  pool, and the trouble at 100 was scheduling. An AI sweeping a site (~100 pages, 2026-12-07) sent 20-30 calls of 2-5
+ *  pages at once, ~31 failed waiting for MAX_IN_FLIGHT, it retried, and it spent the 100 on near-duplicates (each page's
+ *  language copy). So a call takes up to MAX_URLS, tests what fits in CALL_MS and today's pages, and hands the rest back
+ *  in `remaining` for the next call (0.56.0). Still to do: one page per template, ad landing pages first, a site summary. */
 export const DAILY_PAGES = 100;
 
 const PSI = "https://www.googleapis.com/pagespeedonline/v5/runPagespeed";
@@ -28,6 +27,8 @@ const TIMEOUT_MS = 45_000;
 /** Tests one user may have running at Google at once, across all their calls. An AI fired 6 calls of ~5 pages together
  *  (28 tests) and Google turned every one away in 0.6s with "Unable to process request" (prod, 2026-11-19). */
 export const MAX_IN_FLIGHT = 4;
+/** URLs one call takes. It tests only what fits (about 8-12 pages in CALL_MS) and returns the rest in `remaining`. */
+export const MAX_URLS = 25;
 /** The whole call's budget, under the ~60s an AI app waits for a tool. A page that waited for a slot gets what's left. */
 const CALL_MS = 55_000;
 /** How long a page waits for a free slot before giving up untested. It was 8s, shorter than one test (10-20s), so a second
@@ -36,6 +37,9 @@ const QUEUE_MS = 30_000;
 /** A throttled page is retried only if at least this much of the call's budget is left after the pause. */
 const MIN_RETRY_MS = 10_000;
 const RETRY_MS = 2_500;
+/** A call starts another of its pages only with this much of its budget left (a test takes 10-20s); the rest go in
+ *  `remaining` untouched rather than starting a test that would be cut off. */
+const START_MIN_MS = 20_000;
 /** Google's reply when it turns a burst of tests away; it says nothing about the page. */
 const THROTTLED = /Unable to process request/i;
 
@@ -156,7 +160,7 @@ export class PageSpeedClient {
   private waiting = new Map<string, (() => void)[]>();
 
   constructor(private apiKey: string | undefined, private f: typeof fetch = fetch, private db?: DB,
-    private limits = { inFlight: MAX_IN_FLIGHT, queueMs: QUEUE_MS, retryMs: RETRY_MS, callMs: CALL_MS }) {}
+    private limits = { inFlight: MAX_IN_FLIGHT, queueMs: QUEUE_MS, retryMs: RETRY_MS, callMs: CALL_MS, startMinMs: START_MIN_MS }) {}
 
   /** Waits for one of the user's test slots; resolves to a release function, or throws Untested after queueMs. */
   private async slot(key: string, url: string): Promise<() => void> {
@@ -170,23 +174,27 @@ export class PageSpeedClient {
       const go = () => { clearTimeout(timer); resolve(release); };  // the slot passes straight from releaser to waiter
       const timer = setTimeout(() => { q.splice(q.indexOf(go), 1); reject(new Untested(
         `Not tested: ${url} waited ${this.limits.queueMs / 1000}s while ${this.limits.inFlight} other pages were being tested for this account `
-        + `(Google turns away more at once). It didn't count against the daily limit. Test it again once the others are done, `
-        + `a few pages per call, one call at a time.`)); }, this.limits.queueMs);
+        + `(Google turns away more at once). It didn't count against the daily limit, and it's in remaining.`)); }, this.limits.queueMs);
       q.push(go);
     });
   }
 
-  /** Counts `pages` real pages against the user's day, or refuses the call (nothing counted) if it would go over. */
-  private spend(userId: string, pages: number): void {
-    if (!this.db || !pages) return;
+  /** Reserves up to `pages` of the user's day and returns how many it got; refuses (nothing counted) only when none are left. */
+  private spend(userId: string, pages: number): number {
+    if (!this.db || !pages) return pages;
     const day = new Date().toISOString().slice(0, 10);
     const used = (this.db.prepare("SELECT pages FROM pagespeed_usage WHERE user_id = ? AND day = ?").get(userId, day) as { pages: number } | undefined)?.pages ?? 0;
-    if (used + pages > DAILY_PAGES) {
-      throw new Error(`Daily page speed limit reached: ${used} of ${DAILY_PAGES} pages tested today (UTC)`
-        + (used < DAILY_PAGES ? `; ${DAILY_PAGES - used} left, so test fewer pages at once` : "; it resets at midnight UTC") + ". Nothing was tested.");
-    }
+    const got = Math.min(pages, DAILY_PAGES - used);
+    if (got <= 0) throw new Error(`Daily page speed limit reached: ${used} of ${DAILY_PAGES} pages tested today (UTC); it resets at midnight UTC. Nothing was tested.`);
     this.db.prepare("INSERT INTO pagespeed_usage (user_id, day, pages) VALUES (?, ?, ?) ON CONFLICT (user_id, day) DO UPDATE SET pages = pages + excluded.pages")
-      .run(userId, day, pages);
+      .run(userId, day, got);
+    return got;
+  }
+
+  private left(userId: string): number {
+    if (!this.db) return DAILY_PAGES;
+    const row = this.db.prepare("SELECT pages FROM pagespeed_usage WHERE user_id = ? AND day = ?").get(userId, new Date().toISOString().slice(0, 10)) as { pages: number } | undefined;
+    return DAILY_PAGES - (row?.pages ?? 0);
   }
 
   /** Gives back pages Google never tested. Same UTC day as spend() except across midnight, where it errs toward the user. */
@@ -196,21 +204,49 @@ export class PageSpeedClient {
       .run(pages, userId, new Date().toISOString().slice(0, 10));
   }
 
-  /** `token`: the calling user's Google access token, used when there is no API key. */
-  async check(urls: string[], o: { strategy: Strategy; fixes: number; token?: () => Promise<string>; userId?: string }): Promise<{ pages: PageSpeed[]; note: string }> {
-    if (o.userId) this.spend(o.userId, urls.filter((u) => !isDemoUrl(u)).length);
-    let untested = 0;
+  /** `token`: the calling user's Google access token, used when there is no API key. Tests the pages in order, at most
+   *  `inFlight` at once, starting one only while the call has startMinMs left and the user has pages left today; every page
+   *  not tested (never started, over the day, or Untested) is returned in `remaining`, in order, for the next call. */
+  async check(urls: string[], o: { strategy: Strategy; fixes: number; token?: () => Promise<string>; userId?: string }):
+      Promise<{ pages: PageSpeed[]; remaining?: string[]; note: string }> {
+    const real = urls.filter((u) => !isDemoUrl(u)).length;
+    const granted = o.userId ? this.spend(o.userId, real) : real;
+    // Pages past today's allowance never start: demo pages are free, real ones take the reserved allowance in order.
+    let budget = granted;
+    const allowed = urls.map((u) => isDemoUrl(u) || budget-- > 0);
     const run = { ...o, deadline: Date.now() + this.limits.callMs };
-    const pages = await Promise.all(urls.map((u) => this.queued(u, run).catch((e: Error) => {
-      if (e instanceof Untested) untested++;
-      return { url: u, strategy: o.strategy, field: null, lab: null, fixes: [], error: e.message } satisfies PageSpeed;
-    })));
-    if (o.userId) this.refund(o.userId, untested);
-    if (pages.every((p) => p.error)) throw new Error(pages.length === 1 ? pages[0]!.error! : `No page could be checked. ${pages.map((p) => p.error).join(" ")}`);
+    type Result = PageSpeed & { untested?: true };
+    const results: (Result | undefined)[] = new Array(urls.length);
+    let next = 0;
+    const worker = async () => {
+      for (;;) {
+        while (next < urls.length && !allowed[next]) next++;
+        if (next >= urls.length || run.deadline - Date.now() < this.limits.startMinMs) return;
+        const i = next++, u = urls[i]!;
+        results[i] = await this.queued(u, run).catch((e: Error): Result =>
+          ({ url: u, strategy: o.strategy, field: null, lab: null, fixes: [], error: e.message, ...(e instanceof Untested ? { untested: true as const } : {}) }));
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(this.limits.inFlight, urls.length) }, worker));
+    const pages = results.filter((p): p is Result => !!p);
+    const remaining = urls.filter((_, i) => !results[i] || results[i]!.untested);
+    // Refund every real page reserved but not tested: never started, or Untested.
+    if (o.userId) this.refund(o.userId, granted - pages.filter((p) => !isDemoUrl(p.url) && !p.untested).length);
+    for (const p of pages) delete p.untested;
+    if (pages.length === 0) throw new Error("Nothing was tested: the call ran out of time before any page started. Call again with the same urls.");
+    if (pages.every((p) => p.error)) throw new Error(pages.length === 1 && !remaining.length ? pages[0]!.error! : `No page could be checked. ${pages.map((p) => p.error).join(" ")}`);
     const demo = urls.some((u) => isDemoUrl(u));
+    const overDay = urls.filter((u, i) => !allowed[i] && !isDemoUrl(u)).length;
+    const later = remaining.length - overDay;
     return {
       pages,
-      note: (demo ? "Sample results for the demo website (a fictional plumbing business), not a real page. " : "")
+      ...(remaining.length ? { remaining } : {}),
+      note: (later ? `${later} page(s) in remaining weren't tested yet (a call tests what fits in about 50s). Call again with remaining as urls, `
+            + "one call at a time, until it's gone. " : "")
+        + (overDay ? `${overDay} page(s) in remaining are over today's page speed limit (${DAILY_PAGES} pages per user, the same on every plan; `
+            + `${o.userId ? this.left(o.userId) : 0} left after this call, resets at midnight UTC). Tell the user which pages are left and offer to test `
+            + "them tomorrow; where pages are copies of one template (a language version, say), testing one of each saves the allowance. " : "")
+        + (demo ? "Sample results for the demo website (a fictional plumbing business), not a real page. " : "")
         + "field is what real Chrome visitors experienced (75th percentile, last 28 days) and is what Google uses for Core Web Vitals; "
         + "when its scope is \"site\" the page has too little traffic and the whole site's numbers stand in, and null means the whole site has too "
         + "little Chrome traffic for Google to report it (not an error). lab is one test run that varies "
@@ -236,7 +272,7 @@ export class PageSpeedClient {
     // A page that waited its turn runs on what's left of the call, so the call still answers before the AI app gives up.
     const timeoutMs = Math.min(TIMEOUT_MS, o.deadline - Date.now());
     const outOfTime = `Not tested: ${url} waited its turn behind this account's other tests and then ran out of the time an AI app waits `
-      + `for a tool. It didn't count against the daily limit. Test it again in a call of its own.`;
+      + `for a tool. It didn't count against the daily limit, and it's in remaining.`;
     if (timeoutMs <= 0) throw new Untested(outOfTime);
     const q = new URLSearchParams({ url, strategy: o.strategy, category: "performance", ...(this.apiKey ? { key: this.apiKey } : {}) });
     const headers: Record<string, string> = this.apiKey ? {} : { Authorization: `Bearer ${await o.token!()}` };
@@ -257,7 +293,7 @@ export class PageSpeedClient {
       if (res.status === 429) throw new Untested("PageSpeed Insights is over its quota right now; try again in a minute.");
       if (THROTTLED.test(msg)) {
         throw new Untested(`Google turned away the ${o.strategy} test of ${url} ("${msg}"): it limits how many tests one account runs at once, and `
-          + `this says nothing about the page. It didn't count against the daily limit. Test a few pages per call, one call at a time.`);
+          + `this says nothing about the page. It didn't count against the daily limit, and it's in remaining.`);
       }
       // Lighthouse's own NO_FCP text says to keep the browser window in the foreground, which means nothing here, and a model
       // retried the same page at once and got Google's cached failure back (prod, 2026-11-18).
