@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DAILY_PAGES, MAX_IN_FLIGHT, MAX_URLS, PageSpeedClient, isDemoUrl, summarize } from "./pagespeed.js";
+import { DAILY_PAGES, MAX_IN_FLIGHT, MAX_URLS, PageSpeedClient, isDemoUrl, pageKey, summarize } from "./pagespeed.js";
 import { openDb } from "./db.js";
 
 /** The parts of a PageSpeed Insights v5 response pagespeed.ts reads (Lighthouse 12 shape). */
@@ -272,5 +272,64 @@ describe("a whole site in one call (prod 2026-12-07: ~30 parallel calls for ~100
       tested.push(...out.pages.map(() => "x")); urls = out.remaining;
     }
     expect(tested).toHaveLength(25);
+  });
+});
+
+describe("one page per set of language copies (prod 2026-12-07: 32 of 108 pages were -ar copies)", () => {
+  const same = (a: string, b: string) => pageKey(a) === pageKey(b);
+
+  it("merges a page with its language versions", () => {
+    expect(same("https://clinic.test/fibroids/", "https://clinic.test/fibroids-ar/?lang=ar")).toBe(true);
+    expect(same("https://clinic.test/google-ads", "https://clinic.test/pt/google-ads")).toBe(true);
+    expect(same("https://clinic.test/es/google-ads", "https://www.clinic.test/pt-br/google-ads/")).toBe(true);
+    expect(same("https://clinic.test/p?id=3", "https://clinic.test/p?hl=fr&id=3")).toBe(true);
+    expect(same("https://clinic.test/", "https://clinic.test/ar/")).toBe(true);
+  });
+
+  it("never merges different pages", () => {
+    expect(same("https://clinic.test/week-36", "https://clinic.test/week-37")).toBe(false);
+    expect(same("https://clinic.test/p?id=3", "https://clinic.test/p?id=4")).toBe(false);
+    expect(same("https://clinic.test/a", "https://other.test/a")).toBe(false);
+    expect(same("https://clinic.test/plan-xy", "https://clinic.test/plan")).toBe(false);  // xy isn't a language
+    expect(same("https://clinic.test/services", "https://clinic.test/services/ar-guide")).toBe(false);
+  });
+
+  const page = (u: string) => new Response(JSON.stringify({ ...psi(), lighthouseResult: { ...psi().lighthouseResult, finalDisplayedUrl: u } }));
+
+  it("tests the first of each set, lists the rest under copies, and counts only what it tested", async () => {
+    const db = openDb(":memory:");
+    const seen: string[] = [];
+    const f = (async (u: string) => { const url = new URL(u).searchParams.get("url")!; seen.push(url); return page(url); }) as unknown as typeof fetch;
+    const urls = ["https://clinic.test/fibroids/", "https://clinic.test/fibroids-ar/?lang=ar", "https://clinic.test/breech/", "https://clinic.test/breech-ar/?lang=ar", "https://clinic.test/week-36/"];
+    const out = await new PageSpeedClient(undefined, f, db).check(urls, { strategy: "mobile", fixes: 1, token: async () => "t", userId: "u1" });
+    expect(seen.sort()).toEqual(["https://clinic.test/breech/", "https://clinic.test/fibroids/", "https://clinic.test/week-36/"]);
+    expect(out.copies).toEqual([
+      { url: "https://clinic.test/fibroids-ar/?lang=ar", same_as: "https://clinic.test/fibroids/" },
+      { url: "https://clinic.test/breech-ar/?lang=ar", same_as: "https://clinic.test/breech/" },
+    ]);
+    expect(out.remaining).toBeUndefined();
+    expect(out.note).toContain("To test one anyway, send it in a call without its original");
+    expect((db.prepare("SELECT pages FROM pagespeed_usage").get() as { pages: number }).pages).toBe(3);
+  });
+
+  it("tests a copy sent without its original", async () => {
+    const f = (async (u: string) => page(new URL(u).searchParams.get("url")!)) as unknown as typeof fetch;
+    const out = await new PageSpeedClient(undefined, f).check(["https://clinic.test/fibroids-ar/?lang=ar"], { strategy: "mobile", fixes: 1, token: async () => "t" });
+    expect(out.pages).toHaveLength(1);
+    expect(out.copies).toBeUndefined();
+  });
+
+  it("hands a copy back in remaining with its original when the original wasn't tested, or when it failed", async () => {
+    const db = openDb(":memory:");
+    db.prepare("INSERT INTO pagespeed_usage (user_id, day, pages) VALUES ('u1', ?, ?)").run(new Date().toISOString().slice(0, 10), DAILY_PAGES - 1);
+    const f = (async (u: string) => { const url = new URL(u).searchParams.get("url")!;
+      return url.includes("gone") ? new Response(JSON.stringify({ error: { message: "Status code: 404" } }), { status: 400 }) : page(url); }) as unknown as typeof fetch;
+    const out = await new PageSpeedClient(undefined, f, db).check(
+      ["https://clinic.test/gone/", "https://clinic.test/gone-ar/", "https://clinic.test/later/", "https://clinic.test/later-ar/"],
+      { strategy: "mobile", fixes: 1, token: async () => "t", userId: "u1" });
+    // one page left today: gone/ is tested (and fails), later/ is over the day
+    expect(out.remaining).toEqual(["https://clinic.test/gone-ar/", "https://clinic.test/later/", "https://clinic.test/later-ar/"]);
+    expect(out.copies).toBeUndefined();
+    expect(out.note).toContain("2 page(s) in remaining are over today's page speed limit");
   });
 });

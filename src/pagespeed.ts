@@ -15,8 +15,9 @@ import type { DB } from "./db.js";
  *  it. Don't raise it to fix whole-site sweeps: all users together tested 907 pages 2026-11-05..12-07, nowhere near the
  *  pool, and the trouble at 100 was scheduling. An AI sweeping a site (~100 pages, 2026-12-07) sent 20-30 calls of 2-5
  *  pages at once, ~31 failed waiting for MAX_IN_FLIGHT, it retried, and it spent the 100 on near-duplicates (each page's
- *  language copy). So a call takes up to MAX_URLS, tests what fits in CALL_MS and today's pages, and hands the rest back
- *  in `remaining` for the next call (0.56.0). Still to do: one page per template, ad landing pages first, a site summary. */
+ *  language copy). So a call takes up to MAX_URLS, tests what fits in CALL_MS and today's pages, hands the rest back in
+ *  `remaining` for the next call, and tests one page of each set of language copies (pageKey) (0.56.0).
+ *  Still to do: ad landing pages first, a site summary. */
 export const DAILY_PAGES = 100;
 
 const PSI = "https://www.googleapis.com/pagespeedonline/v5/runPagespeed";
@@ -208,7 +209,12 @@ export class PageSpeedClient {
    *  `inFlight` at once, starting one only while the call has startMinMs left and the user has pages left today; every page
    *  not tested (never started, over the day, or Untested) is returned in `remaining`, in order, for the next call. */
   async check(urls: string[], o: { strategy: Strategy; fixes: number; token?: () => Promise<string>; userId?: string }):
-      Promise<{ pages: PageSpeed[]; remaining?: string[]; note: string }> {
+      Promise<{ pages: PageSpeed[]; remaining?: string[]; copies?: { url: string; same_as: string }[]; note: string }> {
+    // One page per language copy: the first of each group is tested, the rest point at it (pageKey).
+    const first = new Map<string, string>(), copyOf = new Map<string, string>();
+    for (const u of [...new Set(urls)]) { const k = pageKey(u); if (first.has(k)) copyOf.set(u, first.get(k)!); else first.set(k, u); }
+    const all = urls;
+    urls = [...first.values()];
     const real = urls.filter((u) => !isDemoUrl(u)).length;
     const granted = o.userId ? this.spend(o.userId, real) : real;
     // Pages past today's allowance never start: demo pages are free, real ones take the reserved allowance in order.
@@ -229,19 +235,31 @@ export class PageSpeedClient {
     };
     await Promise.all(Array.from({ length: Math.min(this.limits.inFlight, urls.length) }, worker));
     const pages = results.filter((p): p is Result => !!p);
-    const remaining = urls.filter((_, i) => !results[i] || results[i]!.untested);
+    // A copy whose original wasn't tested goes back with it, so the next call groups them again; one whose original
+    // failed (a 404, say) goes back too, and next call tests it on its own, since that result says nothing about it.
+    const result = (u: string) => results[urls.indexOf(u)];
+    const remaining = [...new Set(all)].filter((u) => {
+      const orig = copyOf.get(u), r = result(orig ?? u);
+      return !r || r.untested || (!!orig && !!r.error);
+    });
+    const copies = [...copyOf].filter(([u]) => !remaining.includes(u)).map(([url, same_as]) => ({ url, same_as }));
     // Refund every real page reserved but not tested: never started, or Untested.
     if (o.userId) this.refund(o.userId, granted - pages.filter((p) => !isDemoUrl(p.url) && !p.untested).length);
     for (const p of pages) delete p.untested;
     if (pages.length === 0) throw new Error("Nothing was tested: the call ran out of time before any page started. Call again with the same urls.");
-    if (pages.every((p) => p.error)) throw new Error(pages.length === 1 && !remaining.length ? pages[0]!.error! : `No page could be checked. ${pages.map((p) => p.error).join(" ")}`);
+    // Every page failed: throw so the call logs as failed, unless pages are still waiting their turn (time or the day).
+    const waiting = remaining.some((u) => !result(copyOf.get(u) ?? u));
+    if (pages.every((p) => p.error) && !waiting) throw new Error(pages.length === 1 && !remaining.length ? pages[0]!.error! : `No page could be checked. ${pages.map((p) => p.error).join(" ")}`);
     const demo = urls.some((u) => isDemoUrl(u));
-    const overDay = urls.filter((u, i) => !allowed[i] && !isDemoUrl(u)).length;
+    const overDay = remaining.filter((u) => { const o = copyOf.get(u) ?? u; return !isDemoUrl(o) && !allowed[urls.indexOf(o)]; }).length;
     const later = remaining.length - overDay;
     return {
       pages,
       ...(remaining.length ? { remaining } : {}),
-      note: (later ? `${later} page(s) in remaining weren't tested yet (a call tests what fits in about 50s). Call again with remaining as urls, `
+      ...(copies.length ? { copies } : {}),
+      note: (copies.length ? `${copies.length} page(s) in copies are language versions of a page tested here (same_as) and weren't tested: they share its `
+            + "template, so its fixes apply to them, and it saves the daily allowance. To test one anyway, send it in a call without its original. " : "")
+        + (later ? `${later} page(s) in remaining weren't tested yet (a call tests what fits in about 50s). Call again with remaining as urls, `
             + "one call at a time, until it's gone. " : "")
         + (overDay ? `${overDay} page(s) in remaining are over today's page speed limit (${DAILY_PAGES} pages per user, the same on every plan; `
             + `${o.userId ? this.left(o.userId) : 0} left after this call, resets at midnight UTC). Tell the user which pages are left and offer to test `
@@ -308,6 +326,24 @@ export class PageSpeedClient {
     }
     return summarize(url, o.strategy, JSON.parse(text), o.fixes);
   }
+}
+
+/** Language codes a site puts in a path segment (/pt/, /pt-br/), a slug suffix (/fibroids-ar/) or a query (?lang=ar). */
+const LANGS = new Set(("ar en es pt fr de it nl ru tr zh ja ko hi ur fa he pl sv da no nb fi el cs ro hu id ms th vi uk bn "
+  + "sk bg hr sr sl lt lv et ca").split(" "));
+const LANG_PARAMS = ["lang", "hl", "language", "locale"];
+const isLang = (seg: string) => { const m = /^([a-z]{2})(?:[-_][a-z]{2})?$/i.exec(seg); return !!m && LANGS.has(m[1]!.toLowerCase()); };
+
+/** The page a URL is a language copy of: the same host, path and query with the language taken out. Only language is
+ *  merged, never other slugs, since merging two different pages would hide a slow one. A site's copies share a template,
+ *  so one test finds the same problems: 32 of the 108 pages in the 2026-12-07 sweep were -ar copies. */
+export function pageKey(u: string): string {
+  const x = new URL(u);
+  const segs = x.pathname.split("/").filter(Boolean).filter((s) => !isLang(s));
+  if (segs.length) segs[segs.length - 1] = segs[segs.length - 1]!.replace(/[-_]([a-z]{2})$/i, (m, l: string) => (LANGS.has(l.toLowerCase()) ? "" : m));
+  for (const p of LANG_PARAMS) x.searchParams.delete(p);
+  x.searchParams.sort();
+  return `${x.host.replace(/^www\./, "")}/${segs.join("/")}?${x.searchParams}`;
 }
 
 export function isDemoUrl(u: string): boolean {
