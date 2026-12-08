@@ -1293,7 +1293,10 @@ describe("OAuth + MCP end to end", () => {
       expect(await done.text()).toContain("Google Analytics is now part of your Camberstack connection");
       // Every valid link followed is an open (the bad-signature one isn't); only the one that landed is an add.
       expect(grantEvents()).toEqual([["grant_opened", "analytics"], ["grant_opened", "analytics"], ["grant_opened", "analytics"], ["grant_added", "analytics"]]);
-      expect((await call(token, "analytics_properties")).json.properties).toEqual([{ property_id: "321", name: "Example", account: "Example Inc", account_id: "77" }]);
+      const listed = (await call(token, "analytics_properties")).json;
+      expect(listed.properties).toEqual([{ property_id: "321", name: "Example", account: "Example Inc", account_id: "77" }]);
+      // The demo is named beside real properties, so an AI asked about it doesn't conclude it's missing.
+      expect(listed.demo_property).toMatchObject({ property_id: "000000001", name: "DEMO: Northwind Plumbing (sample data)" });
     } finally {
       googleGrant.scope = googleGrant.scope.replace(" https://www.googleapis.com/auth/analytics.readonly", "");
       googleGrant.refresh = "g-refresh";

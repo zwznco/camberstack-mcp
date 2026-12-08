@@ -201,7 +201,9 @@ export async function listProperties(ga: Analytics) {
   const demo = [{ property_id: DEMO_PROPERTY, name: "DEMO: Northwind Plumbing (sample data)", account: "Demo", account_id: "demo" }];
   try {
     const { accounts, properties } = await ga.summaries();
-    if (properties.length) return { properties, accounts };
+    // The demo works by its ID for any login, but an AI shown only real properties told the user it didn't exist (2026-12-08,
+    // recording the GA listing's demo). Name it beside the list, not in it, so real properties stay the list.
+    if (properties.length) return { properties, accounts, demo_property: { ...demo[0], note: "Sample data. Works by its ID for any login; use it when the user asks about the demo." } };
     return { properties: demo, accounts, note: accounts.length
       ? "This login's Google Analytics account has no property yet, so the demo property (sample data) is offered. create_ga4_property "
         + "(through a proposal) can make one in an account listed here. Tell the user the data shown is a demo."
