@@ -69,10 +69,13 @@ export class Billing {
    * The /plans page through a personal link, so a view counts in the paywall funnel (ChatGPT connections get this instead
    * of an upgrade link). Works without Stripe: the page is facts only.
    */
-  plansLink(userId: string): string {
+  plansLink(userId: string, src?: LinkSrc): string {
     const payload = `${userId}.${now() + LINK_TTL}`;
-    return `${this.d.baseUrl}/plans?t=${payload}.${this.sign(`plans:${payload}`)}`;
+    return `${this.d.baseUrl}/plans?t=${payload}.${this.sign(`plans:${payload}`)}${src ? `&src=${src}` : ""}`;
   }
+
+  /** A link's unsigned `src` label, if it's one we hand out (plan_events.src); anything else is null. */
+  static src(q: unknown): LinkSrc | null { return SRCS.has(String(q)) ? String(q) as LinkSrc : null; }
 
   /** One paywall funnel step (db.ts plan_events). Never throws: tracking must not break a page. */
   track(userId: string, kind: "upgrade_click" | "plans_view" | "paid" | "switch", src: string | null = null): void {
@@ -232,7 +235,7 @@ export class Billing {
       const userId = this.verify("upgrade", req.query.t);
       const u = userId ? this.user(userId) : undefined;
       if (!u || !this.enabled) return expired(res);
-      this.track(u.id, "upgrade_click", SRCS.has(String(req.query.src)) ? String(req.query.src) : null);
+      this.track(u.id, "upgrade_click", Billing.src(req.query.src));
       const want: Plan = req.query.plan === "agency75" && this.agency75Enabled ? "agency75" : req.query.plan === "agency" && this.agencyEnabled ? "agency"
         : req.query.plan === "plus" && this.plusEnabled ? "plus" : "pro";
       const name = planLabel(want);

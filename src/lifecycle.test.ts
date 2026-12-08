@@ -173,6 +173,29 @@ describe("lifecycle emails", () => {
     } finally { setChangeCap(null); }
   });
 
+  it("opens /plans from change_limit's button when a plans link is wired, with checkout as the line under it", async () => {
+    const { db, lc, sent, user, call } = setup();
+    (lc as any).d.plusLink = (u: string) => `https://camberstack.io/upgrade?t=${u}.sig&plan=plus&src=email`;
+    (lc as any).d.plansLink = (u: string) => `https://camberstack.io/plans?t=${u}.sig&src=email`;
+    setChangeCap(10);
+    try {
+      user("cap", "cap@example.com", 10); call("cap", "account_overview");
+      for (let i = 0; i < 10; i++) db.prepare(`INSERT INTO proposals (id, user_id, customer_id, changes, summary, status, created_at, applied_at)
+        VALUES (?, 'cap', '1112223333', '[{"type":"pause_campaign"}]', 's', 'applied', ?, ?)`).run(`cap-${i}`, now() - DAY, now() - DAY);
+      db.prepare("INSERT INTO tool_calls (at, user_id, tool, ok, error, ms, bytes) VALUES (?, 'cap', 'apply_changes', 1, ?, 10, 10)").run(now() - 0.3 * DAY,
+        "Change limit: nothing was applied. The Free plan includes 10 applied changes every 30 days, and this login has used them; the next opens on 2026-12-02.");
+      expect(await lc.run()).toBe(1);
+      const m = sent[0];
+      expect(m.subject).toBe("Your Google Ads change wasn't applied");
+      expect(m.text).toContain("Plus applies it now, with unlimited changes on one Google Ads account, for $7/month. Cancel any time.");
+      expect(m.text).toContain("Compare the plans: https://camberstack.io/plans?t=cap.sig&src=email\nOr go straight to Plus checkout: https://camberstack.io/upgrade?t=cap.sig&plan=plus&src=email");
+      expect(m.html).toContain(`<a href="https://camberstack.io/plans?t=cap.sig&src=email" style="display:inline-block`);
+      expect(m.html).toContain(">Compare plans</a>");
+      expect(m.html).toContain(`<a href="https://camberstack.io/upgrade?t=cap.sig&plan=plus&src=email" style="color:#1f5f4a">Or go straight to Plus checkout</a>`);
+      expect(m.html).not.toContain(">Apply it with Plus</a>");
+    } finally { setChangeCap(null); }
+  });
+
   it("names the stopped proposal in change_limit by count and change types only, never its summary", async () => {
     const { db, lc, sent, user, call } = setup();
     setChangeCap(10);

@@ -1093,6 +1093,11 @@ describe("OAuth + MCP end to end", () => {
     expect(JSON.stringify(gptPlan.json).replace(plansLink, "")).not.toMatch(/upgrade|\bPro\b|\$|account_page|https?:/i);
     await fetch(gptPlan.json.plans_page);
     expect(db.prepare("SELECT count(*) n FROM plan_events WHERE user_id = ? AND kind = 'plans_view'").get(uid)).toEqual({ n: 1 });
+    // The change_limit email's copy of the link carries src=email (unsigned label); an unknown label records nothing.
+    await fetch(`${gptPlan.json.plans_page}&src=email`);
+    await fetch(`${gptPlan.json.plans_page}&src=bogus`);
+    expect(db.prepare("SELECT src FROM plan_events WHERE user_id = ? AND kind = 'plans_view' ORDER BY rowid").all(uid))
+      .toEqual([{ src: null }, { src: "email" }, { src: null }]);
     // The page it links to describes plans and starts nothing: no upgrade buttons, no checkout links.
     const plansHtml = await (await fetch(`${base}/plans`)).text();
     expect(plansHtml).toContain("<h2>Pro · $15/month</h2>");

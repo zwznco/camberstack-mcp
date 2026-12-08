@@ -97,6 +97,7 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
     agencyLink: (userId) => billing.link("agency", userId, "email"),
     agency75Link: (userId) => billing.link("agency75", userId, "email"),
     plusLink: (userId) => billing.link("plus", userId, "email"),
+    plansLink: (userId) => billing.plansLink(userId, "email"),
     cancelLinks: (userId) => cancelSurvey.links(userId),
   });
   // Same key as unsubscribe links (a different message is signed), so no new secret.
@@ -400,7 +401,7 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
   for (const path of Object.keys(pages)) if (path !== "/llms.txt" && path !== "/plans") app.get(path, page(path));
   for (const alias of ["/contact", "/contact-us", "/about-us"]) app.get(alias, (_q, r) => r.redirect(301, "/about"));
   // A personal link (session.ts plansPage) counts the view in the paywall funnel; the page is the same for everyone.
-  app.get("/plans", (req, _res, next) => { const u = billing.verify("plans", req.query.t); if (u) billing.track(u, "plans_view"); next(); },
+  app.get("/plans", (req, _res, next) => { const u = billing.verify("plans", req.query.t); if (u) billing.track(u, "plans_view", Billing.src(req.query.src)); next(); },
     page("/plans"));
   const indexed = Object.fromEntries(SITEMAP_PATHS.map((p) => [p, pages[p]!]));
   const { dates: lastmod, changed: changedPages } = pageDates(db, indexed, cfg.gitCommitDate);

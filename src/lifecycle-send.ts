@@ -26,7 +26,8 @@ const lc = new Lifecycle({ db, baseUrl: cfg.baseUrl, mail: cfg.mail, internalEma
   upgradeLink: (id) => billing.link("upgrade", id, "email"),
   agencyLink: (id) => billing.link("agency", id, "email"),
   agency75Link: (id) => billing.link("agency75", id, "email"),
-  plusLink: (id) => billing.link("plus", id, "email") });
+  plusLink: (id) => billing.link("plus", id, "email"),
+  plansLink: (id) => billing.plansLink(id, "email") });
 const due = lc.pending(u.id);
 if (!due.length) { console.error("nothing due for this user (already sent, not eligible, or held by spacing)"); process.exit(1); }
 for (const d of due) console.log(`--- ${d.kind}\nSubject: ${d.email.subject}\n\n${d.email.text.replace(/https:\/\/\S+\?\S+/g, "<personal link>")}\n`);

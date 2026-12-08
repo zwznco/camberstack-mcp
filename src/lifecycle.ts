@@ -84,6 +84,11 @@ export interface LifecycleDeps {
   agency75Link?: (userId: string) => string | null;
   /** The upgrade link for Plus (billing.ts link "plus"); null or unset when Plus isn't sold. change_limit pitches it. */
   plusLink?: (userId: string) => string | null;
+  /**
+   * The personal /plans link (billing.ts plansLink, src=email). change_limit's button opens it: in 11-24→12-08 its checkout
+   * button got 0 clicks from 19 recipients, while all 4 users who opened /plans paid (projects/camberstack/PRICING-TEST.md).
+   */
+  plansLink?: (userId: string) => string | null;
   /** One-click reasons for cancel_feedback (cancel-survey.ts); unset = that email isn't sent. */
   cancelLinks?: (userId: string) => { label: string; url: string }[];
   fetch?: typeof fetch;
@@ -275,7 +280,7 @@ export class Lifecycle {
       : u.kind === "limit_reached" ? limitReached(this.d.baseUrl, this.d.upgradeLink(u.id), u.opens)
       : u.kind === "paid_limit" ? paidLimit(this.d.baseUrl, u.plan === "agency" ? "agency" : u.plan === "pro" ? "pro" : "plus",
         u.plan === "agency" ? this.d.agency75Link?.(u.id) ?? null : u.plan === "pro" ? this.d.agencyLink?.(u.id) ?? null : this.d.upgradeLink(u.id), u.opens)
-      : u.kind === "change_limit" ? changeLimit(this.d.baseUrl, this.d.plusLink?.(u.id) ?? null, this.d.upgradeLink(u.id), u.opens, u.afterAccountEmail, u.stopped) : checkInEmail();
+      : u.kind === "change_limit" ? changeLimit(this.d.baseUrl, this.d.plusLink?.(u.id) ?? null, this.d.upgradeLink(u.id), u.opens, u.afterAccountEmail, u.stopped, this.d.plansLink?.(u.id) ?? null) : checkInEmail();
   }
 
   /**
@@ -542,7 +547,8 @@ type Stopped = { changes: number; kinds: string[]; open: boolean };
  * the next free change is one line at the end. The old copy ("nothing is lost", "reading and proposing are never limited")
  * argued against paying, and its 2 recipients didn't click. `afterAccountEmail`: limit_reached (or switch_wanted) went earlier.
  */
-function changeLimit(base: string, plus: string | null, upgrade: string | null, opens?: string, afterAccountEmail = false, stopped: Stopped | null = null) {
+function changeLimit(base: string, plus: string | null, upgrade: string | null, opens?: string, afterAccountEmail = false, stopped: Stopped | null = null,
+    plans: string | null = null) {
   const when = whenLabel(opens);
   const many = (stopped?.changes ?? 1) > 1;
   const what = stopped ? `${many ? `${stopped.changes} changes` : "a change"}${stopped.kinds.length ? ` (${stopped.kinds.join(", ")})` : ""}` : "a change";
@@ -555,6 +561,10 @@ function changeLimit(base: string, plus: string | null, upgrade: string | null, 
     : `Pro ${now}${waiting ? ", with" : ""} unlimited changes on up to ${PRO_ACCOUNTS} Google Ads accounts, for ${PRO_PRICE_LABEL}. Cancel any time.`;
   const cta = plus ? (waiting ? `Apply ${many ? "them" : "it"} with Plus` : "Get Plus") : (waiting ? `Apply ${many ? "them" : "it"} with Pro` : "Upgrade to Pro");
   const link = plus ?? upgrade;
+  const checkout = link ?? `${base}/account?upgrade=1`;
+  // With a plans link the button opens /plans and checkout is the line under it; without one, the button is checkout as before.
+  const button = plans ? "Compare plans" : cta;
+  const direct = plans ? `Or go straight to ${plus ? "Plus" : "Pro"} checkout` : null;
   const wait = `${when ? `If you'd rather wait, your next free change opens on ${when}. ` : ""}Questions? Just reply.`;
   return {
     subject: "Your Google Ads change wasn't applied",
@@ -563,14 +573,16 @@ function changeLimit(base: string, plus: string | null, upgrade: string | null, 
 ${head}
 
 ${pitch}
-${link ? `${link}\n(personal link, valid for 7 days)` : `${base}/account?upgrade=1`}
+${plans ? `Compare the plans: ${plans}\n${direct}: ${checkout}\n(personal links, valid for 7 days)`
+    : link ? `${link}\n(personal link, valid for 7 days)` : `${base}/account?upgrade=1`}
 
 ${wait}
 
 Adam
 Camberstack`,
     html: wrap(p("Hi,") + p(head) + p(pitch)
-      + `<p style="margin:0 0 18px"><a href="${link ?? `${base}/account?upgrade=1`}" style="display:inline-block;background:#1f5f4a;color:#fff;text-decoration:none;padding:11px 18px;border-radius:8px;font-weight:600">${cta}</a></p>`
+      + `<p style="margin:0 0 ${direct ? 10 : 18}px"><a href="${plans ?? checkout}" style="display:inline-block;background:#1f5f4a;color:#fff;text-decoration:none;padding:11px 18px;border-radius:8px;font-weight:600">${button}</a></p>`
+      + (direct ? p(`<a href="${checkout}" style="color:#1f5f4a">${direct}</a>`) : "")
       + p(wait) + p("Adam<br>Camberstack")),
   };
 }
