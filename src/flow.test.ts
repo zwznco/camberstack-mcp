@@ -497,7 +497,7 @@ beforeAll(async () => {
 afterAll(() => { server?.close(); });
 
 /** `ip`: a forwarded client address for /register, whose rate limit is per IP, so a test can connect without spending the shared budget. */
-async function connect(cookie?: string, state = "xyz", ip?: string): Promise<string> {
+async function connect(cookie?: string, state = "xyz", ip?: string, resource?: string): Promise<string> {
   const redirect = "http://localhost:9999/callback";
   const reg = await fetch(`${base}/register`, {
     method: "POST", headers: { "Content-Type": "application/json", ...(ip ? { "X-Forwarded-For": ip } : {}) },
@@ -511,7 +511,7 @@ async function connect(cookie?: string, state = "xyz", ip?: string): Promise<str
   const challenge = createHash("sha256").update(verifier).digest("base64url");
   const auth = new URL(`${base}/authorize`);
   auth.search = new URLSearchParams({ client_id: client.client_id, redirect_uri: redirect, response_type: "code",
-    code_challenge: challenge, code_challenge_method: "S256", state, scope: "ads" }).toString();
+    code_challenge: challenge, code_challenge_method: "S256", state, scope: "ads", ...(resource ? { resource } : {}) }).toString();
   const { g, consent } = await approve(auth);
   expect(g.host).toBe("accounts.google.com");
   expect(g.searchParams.get("scope")).toContain("adwords");
@@ -3346,6 +3346,41 @@ describe("OAuth + MCP end to end", () => {
     expect(as.token_endpoint).toBe(`${new URL(base).origin}/token`);
     expect((await fetch(`${base}/geo-audit`)).status).toBe(410);
     expect((await fetch(`${base}/.well-known/glama.json`)).status).toBe(404);
+  });
+
+  it("serves the Google Analytics listing at /analytics/mcp: own metadata, same tools, GA4-led instructions, signup_entry", async () => {
+    const url = `${base}/analytics/mcp`;
+    const denied = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    expect(denied.status).toBe(401);
+    expect(denied.headers.get("www-authenticate")).toContain("/.well-known/oauth-protected-resource/analytics/mcp");
+    const prm = await (await fetch(`${base}/.well-known/oauth-protected-resource/analytics/mcp`)).json();
+    const main = await (await fetch(`${base}/.well-known/oauth-protected-resource/mcp`)).json();
+    expect(prm).toEqual({ ...main, resource: url, resource_name: "Camberstack Google Analytics" });
+    expect((await fetch(url)).status).toBe(405);
+
+    googleUser.sub = "google-sub-ga-listing"; googleUser.email = "ga@example.com";
+    try {
+      const t = await connect(undefined, "ga", "10.9.9.9", url);
+      expect(db.prepare("SELECT signup_entry e FROM users WHERE google_sub = 'google-sub-ga-listing'").get()).toEqual({ e: "analytics" });
+      const rpc = async (path: string, method: string, params: object = {}) => (await (await fetch(`${base}${path}`, {
+        method: "POST", headers: { Authorization: `Bearer ${t}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
+      })).json()).result;
+      const init = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } };
+      const ga = await rpc("/analytics/mcp", "initialize", init);
+      const ads = await rpc("/mcp", "initialize", init);
+      expect(ga.instructions).toMatch(/^Camberstack connects the user's Google Analytics 4 properties/);
+      expect(ga.instructions).toContain(ads.instructions);
+      expect(ads.instructions).toMatch(/^Camberstack connects the user's Google Ads account/);
+      const names = (r: any) => r.tools.map((x: any) => x.name).sort();
+      expect(names(await rpc("/analytics/mcp", "tools/list"))).toEqual(names(await rpc("/mcp", "tools/list")));
+      // A connection made through /mcp records no entry.
+      googleUser.sub = "google-sub-ads-listing"; googleUser.email = "ads@example.com";
+      await connect(undefined, "ads", "10.9.9.10");
+      expect(db.prepare("SELECT signup_entry e FROM users WHERE google_sub = 'google-sub-ads-listing'").get()).toEqual({ e: null });
+    } finally {
+      googleUser.sub = "google-sub-1"; googleUser.email = "Owner@Example.com";
+    }
   });
 
   it("documents every registered tool on /tools and in llms.txt", async () => {

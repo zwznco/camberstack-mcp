@@ -22,7 +22,7 @@ import { adsReport, campaignDetails, conversionTracking, keywordsReport, searchT
 import { nextStep } from "./unreadable.js";
 
 const SERVER_NAME = "camberstack";
-export const SERVER_VERSION = "0.56.0";
+export const SERVER_VERSION = "0.57.0";
 
 const INSTRUCTIONS = `Camberstack connects the user's Google Ads account.
 Start with list_accounts. With several accounts (an agency's clients, or several brands), accounts_health checks every one at once for what needs attention, without using any of the plan's accounts. Answer the user's questions with account_overview, campaign_details, conversion_tracking, search_terms_report, ads_report and keywords_report; performance_trend (Plus and above) for what changed lately and why; run_gaql (read-only) for anything they don't cover. To change something: propose_changes → show the user the summary and ask for approval → apply_changes.
@@ -43,6 +43,16 @@ const CHATGPT_INSTRUCTIONS = INSTRUCTIONS
 const MERCHANT_INSTRUCTIONS = `
 Camberstack also connects Google Merchant Center: for products and Shopping, start with merchant_accounts, not list_accounts. Merchant Center needs no Google Ads account.
 For a site's tags and conversion tracking, start with tag_manager_containers, then tag_manager_setup. Tag Manager changes reach the site only once publish_container runs.`;
+
+/** Which MCP URL the app connected to (server.ts ENTRIES): one per ChatGPT listing. Every entry serves every tool. */
+export type Entry = "ads" | "analytics";
+
+/** Put first on /analytics/mcp, the Google Analytics listing's URL: its users come for GA4, many with no Google Ads account. */
+const ANALYTICS_LEAD = `Camberstack connects the user's Google Analytics 4 properties, alongside Google Ads, Search Console, Merchant Center and Tag Manager.
+For Google Analytics, start with analytics_properties, then analytics_report for any GA4 question, analytics_landing_pages for where visitors land and whether they convert, and analytics_setup for how a property is set up (streams, key events, Google Ads links). Property 000000001 is a demo with sample data: say so when you use it.
+The rest of this applies when the user asks about Google Ads or the other services.
+
+`;
 
 /**
  * The user's pick after an "Account choice:" notice. ChatGPT gets it as choose_account: its review flagged the name
@@ -199,9 +209,9 @@ const GRANT_LINK = /\/connect\/([a-z-]+)\?t=/;
 export interface ToolDoc { name: string; title: string; description: string; inputSchema?: z.ZodRawShape; annotations: ToolAnnotations }
 
 export function buildServer(session: () => UserSession, log: (c: ToolCall) => void = () => {}, catalog: ToolDoc[] = [],
-  o: { chatgpt?: boolean; pagespeed?: PageSpeedClient; stuck?: (tool: string, error: string) => string | null;
+  o: { chatgpt?: boolean; entry?: Entry; pagespeed?: PageSpeedClient; stuck?: (tool: string, error: string) => string | null;
     feedback?: (kind: FeedbackKind, message: string) => Promise<{ sent: boolean; email: string }> } = {}): McpServer {
-  const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION }, { instructions: (o.chatgpt ? CHATGPT_INSTRUCTIONS : INSTRUCTIONS) + MERCHANT_INSTRUCTIONS });
+  const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION }, { instructions: (o.entry === "analytics" ? ANALYTICS_LEAD : "") + (o.chatgpt ? CHATGPT_INSTRUCTIONS : INSTRUCTIONS) + MERCHANT_INSTRUCTIONS });
   const wrap = <A>(name: string, fn: (a: A) => Promise<unknown> | unknown) => {
     return async (a: A) => {
       const t0 = Date.now();

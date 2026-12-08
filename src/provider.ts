@@ -186,7 +186,9 @@ export class CamberstackProvider implements OAuthServerProvider {
     if (allowed?.size && !allowed.has(email.toLowerCase())) {
       return { to: denied(back, "This Camberstack server is private. Connect https://camberstack.io/mcp instead.") };
     }
-    const { user, created } = this.upsertUser(sub, email, g.refresh_token, g.scope, pending.client_id);
+    // The resource the app asked a token for names the MCP URL it connected to (server.ts ENTRIES).
+    const entry = p.resource && new URL(p.resource).pathname === "/analytics/mcp" ? "analytics" : null;
+    const { user, created } = this.upsertUser(sub, email, g.refresh_token, g.scope, pending.client_id, entry);
 
     const code = randomToken();
     this.db.prepare(`INSERT INTO auth_codes
@@ -198,7 +200,7 @@ export class CamberstackProvider implements OAuthServerProvider {
     return { to: back.toString(), userId: user.id, created };
   }
 
-  private upsertUser(sub: string, email: string, refreshToken?: string, scope?: string, clientId?: string): { user: UserRow; created: boolean } {
+  private upsertUser(sub: string, email: string, refreshToken?: string, scope?: string, clientId?: string, entry: string | null = null): { user: UserRow; created: boolean } {
     const existing = this.db.prepare("SELECT * FROM users WHERE google_sub = ?").get(sub) as UserRow | undefined;
     const enc = refreshToken ? encrypt(this.opts.encryptionKey, refreshToken) : null;
     if (existing) {
@@ -209,8 +211,8 @@ export class CamberstackProvider implements OAuthServerProvider {
     }
     if (!enc) throw new Error("Google did not return a refresh token; remove Camberstack at myaccount.google.com/permissions and connect again.");
     const id = randomUUID();
-    this.db.prepare("INSERT INTO users (id, google_sub, email, enc_refresh, google_scopes, created_at, last_seen_at, signup_client_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .run(id, sub, email, enc, scope ?? null, now(), now(), clientId ?? null);
+    this.db.prepare("INSERT INTO users (id, google_sub, email, enc_refresh, google_scopes, created_at, last_seen_at, signup_client_id, signup_entry) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+      .run(id, sub, email, enc, scope ?? null, now(), now(), clientId ?? null, entry);
     return { user: this.db.prepare("SELECT * FROM users WHERE id = ?").get(id) as UserRow, created: true };
   }
 

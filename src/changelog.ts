@@ -7,6 +7,10 @@ export interface Release { version: string; date: string; summary: string; items
 
 export const CHANGELOG: Release[] = [
   {
+    version: "0.57.0", date: "2026-12-08",
+    summary: "Camberstack has a second address for apps that list it under Google Analytics: https://camberstack.io/analytics/mcp. It's the same connection with every tool, and your AI starts from your GA4 properties instead of Google Ads. Nothing changes if you connected through https://camberstack.io/mcp.",
+  },
+  {
     version: "0.56.0", date: "2026-12-07",
     summary: "Page speed checks handle a whole site: your AI can send up to 25 pages in one call, and Camberstack tests them a few at a time and hands back the ones still to do, instead of your AI firing many calls at once and most of them failing.",
     items: [

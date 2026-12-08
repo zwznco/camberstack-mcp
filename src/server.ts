@@ -13,7 +13,7 @@ import { deriveKey } from "./crypto.js";
 import { CamberstackProvider, MCP_SCOPE, consentCookie } from "./provider.js";
 import { UserSession, clearGoogleCache, type SessionDeps } from "./session.js";
 import { Grants } from "./grant.js";
-import { buildServer, SERVER_VERSION, toolCatalog } from "./tools.js";
+import { buildServer, SERVER_VERSION, toolCatalog, type Entry } from "./tools.js";
 import { recordReleases } from "./new-tools.js";
 import { Analytics, BEACON_JS, gtagJs, parseBeacon } from "./analytics.js";
 import { mountAdmin } from "./admin.js";
@@ -41,6 +41,12 @@ const DRAIN_FILE = "/tmp/drain";
 /** brand/ sits beside src/ and dist/ at the package root. */
 const BRAND_DIR = join(fileURLToPath(new URL(".", import.meta.url)), "..", "brand");
 const RESOURCE_NAME = "Camberstack Google Ads";
+/**
+ * Each ChatGPT listing needs its own MCP URL (OpenAI, 2026-12-08), so the Google Analytics listing has /analytics/mcp: the
+ * same server, tools and accounts, led by GA4 in its name and instructions. users.signup_entry records which one a user
+ * signed up through (projects/camberstack/README.md, Second ChatGPT listing).
+ */
+const ENTRIES = { ads: { path: "/mcp", name: RESOURCE_NAME }, analytics: { path: "/analytics/mcp", name: "Camberstack Google Analytics" } } as const;
 /** Gemini's OAuth relay; it registers its /r/ and /a/ paths on all three hosts. */
 const GEMINI_REDIRECT = /^https:\/\/oauth-redirect(-sandbox|-test)?\.googleusercontent\.com\//;
 const HOUR = 3600_000;
@@ -124,6 +130,7 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
   };
   const accountDeps: SessionDeps = { ...deps, billingLink: overrides.billingLink ?? ((kind, userId) => billing.link(kind, userId, "account")) };
   const mcpUrl = new URL(`${cfg.baseUrl}/mcp`);
+  const entryUrl = (e: Entry) => new URL(`${cfg.baseUrl}${ENTRIES[e].path}`);
   const logCall = db.prepare(`INSERT INTO tool_calls (at, user_id, client_id, tool, customer_id, ok, error, ms, bytes, query_shape, service, grant_offered, flags, reach_days)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
 
@@ -167,6 +174,9 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
   };
   app.get(["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource"], (_q, r) => {
     r.set("Access-Control-Allow-Origin", "*").json(resourceMetadata);
+  });
+  app.get(`/.well-known/oauth-protected-resource${ENTRIES.analytics.path}`, (_q, r) => {
+    r.set("Access-Control-Allow-Origin", "*").json({ ...resourceMetadata, resource: entryUrl("analytics").href, resource_name: ENTRIES.analytics.name });
   });
   app.get("/.well-known/oauth-authorization-server", (_q, r) => {
     r.set("Access-Control-Allow-Origin", "*").json({
@@ -258,10 +268,11 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
     }
   });
 
-  const bearer = requireBearerAuth({
+  // Each entry's 401 names its own metadata, so the app asks for a token for that URL (tokens.resource, users.signup_entry).
+  const bearerFor = (e: Entry) => requireBearerAuth({
     verifier: provider,
     requiredScopes: [MCP_SCOPE],
-    resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(mcpUrl),
+    resourceMetadataUrl: getOAuthProtectedResourceMetadataUrl(entryUrl(e)),
   });
 
   // ChatGPT's plugin guidelines bar upgrade prompts and checkout links, so its connections get none. Known by the
@@ -276,7 +287,7 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
 
   const pagespeed = new PageSpeedClient(cfg.pagespeedApiKey, overrides.pagespeedFetch, db);
   // A fresh server per request, bound to the caller the bearer middleware verified.
-  const serverFor = (auth: AuthInfo | undefined) => {
+  const serverFor = (auth: AuthInfo | undefined, entry: Entry = "ads") => {
     const userId = String(auth?.extra?.userId ?? "");
     const clientId = auth?.clientId ?? null;
     const chatgpt = isChatGpt(clientId);
@@ -284,7 +295,7 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
     const email = (db.prepare("SELECT email FROM users WHERE id = ?").get(userId) as { email: string } | undefined)?.email.toLowerCase();
     return buildServer(() => (session ??= UserSession.load(deps, userId, { chatgpt })), (c) => {
       logCall.run(now(), userId, clientId, c.tool, c.customerId, c.ok ? 1 : 0, c.error, c.ms, c.bytes, c.queryShape ?? null, c.service ?? null, c.grantOffered ?? null, c.flags ?? null, c.reachDays ?? null);
-    }, [], { chatgpt, pagespeed,
+    }, [], { chatgpt, pagespeed, entry,
       feedback: async (kind, message) => {
         if (!email) throw new Error("Feedback needs a connected account.");
         return { sent: await submitFeedback(feedbackDeps, email, kind, message, "sent from their AI app"), email };
@@ -299,14 +310,14 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
   // 2026-07-28 traffic (server/discover, per-request _meta envelope). The SDK's own legacy leg would
   // answer 2025-era requests over SSE, so it is off and those keep the JSON-response wiring below.
   // The OAuth server (mcpAuthRouter, requireBearerAuth) stays on SDK 1.x: v2 ships no authorization server.
-  const modern = toNodeHandler(createMcpHandler((ctx) => serverFor(ctx.authInfo as AuthInfo | undefined), {
+  const modernFor = (e: Entry) => toNodeHandler(createMcpHandler((ctx) => serverFor(ctx.authInfo as AuthInfo | undefined, e), {
     legacy: "reject",
-    onerror: (e) => console.warn(`mcp error: ${e.message}`),
+    onerror: (err) => console.warn(`mcp error: ${err.message}`),
   }));
 
   // CORS for browser-based MCP clients (the OAuth endpoints already get it from mcpAuthRouter). Every
   // call still needs a bearer token, so any origin is fine; no cookies are involved.
-  app.use("/mcp", (req, res, next) => {
+  app.use(Object.values(ENTRIES).map((e) => e.path), (req, res, next) => {
     if (req.path !== "/") { next(); return; }
     res.setHeader("Access-Control-Allow-Origin", "*");
     res.setHeader("Access-Control-Expose-Headers", "Mcp-Session-Id, Mcp-Protocol-Version, WWW-Authenticate");
@@ -321,52 +332,58 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
     ON CONFLICT (user_id, client_id) DO UPDATE SET version = excluded.version, fetched_at = excluded.fetched_at`);
   // Stamped before bearer + body parsing, so a slow request's log line splits auth/upload time (pre) from handling.
   const stampStart = (_req: express.Request, res: express.Response, next: express.NextFunction) => { res.locals.t0 = Date.now(); next(); };
-  app.post("/mcp", stampStart, bearer, express.json({ limit: "1mb" }), async (req, res) => {
-    const t0 = res.locals.t0 as number;
-    const tHandler = Date.now();
-    let leg = "?";
-    // Diagnostics for rejected, slow (>= SLOW_MCP_MS) or client-aborted requests: JSON-RPC method, tool
-    // name, protocol header and timings, never arguments or data.
-    const diagnose = (outcome: string) => {
-      const ms = Date.now() - t0;
-      if (outcome === "finish" && res.statusCode < 400 && ms < SLOW_MCP_MS) return;
-      type Msg = { method?: string; params?: { name?: unknown } };
-      const label = (b: Msg | undefined) => b?.method === "tools/call" && typeof b.params?.name === "string" ? `tools/call:${b.params.name}` : b?.method;
-      const body = req.body as Msg | Msg[] | undefined;
-      const method = Array.isArray(body) ? `batch[${body.map(label).join(",")}]` : label(body);
-      const status = outcome === "finish" ? String(res.statusCode) : "aborted";
-      console.warn(`mcp ${status} ms=${ms} pre=${tHandler - t0} leg=${leg} method=${method ?? "?"} protocol=${req.get("mcp-protocol-version") ?? "-"} accept=${req.get("accept") ?? "-"} ua=${req.get("user-agent") ?? "-"}`);
-    };
-    res.on("finish", () => {
-      diagnose("finish");
-      // A served tools/list is the tool set this app now holds (client_tools in db.ts).
-      const msgs = [req.body].flat() as { method?: string }[];
-      if (res.statusCode === 200 && msgs.some((m) => m?.method === "tools/list") && req.auth?.clientId) {
-        noteToolList.run(String(req.auth.extra?.userId ?? ""), req.auth.clientId, SERVER_VERSION, now());
+  const mcpPost = (entry: Entry) => {
+    const modern = modernFor(entry);
+    return async (req: express.Request, res: express.Response) => {
+      const t0 = res.locals.t0 as number;
+      const tHandler = Date.now();
+      let leg = "?";
+      // Diagnostics for rejected, slow (>= SLOW_MCP_MS) or client-aborted requests: JSON-RPC method, tool
+      // name, protocol header and timings, never arguments or data.
+      const diagnose = (outcome: string) => {
+        const ms = Date.now() - t0;
+        if (outcome === "finish" && res.statusCode < 400 && ms < SLOW_MCP_MS) return;
+        type Msg = { method?: string; params?: { name?: unknown } };
+        const label = (b: Msg | undefined) => b?.method === "tools/call" && typeof b.params?.name === "string" ? `tools/call:${b.params.name}` : b?.method;
+        const body = req.body as Msg | Msg[] | undefined;
+        const method = Array.isArray(body) ? `batch[${body.map(label).join(",")}]` : label(body);
+        const status = outcome === "finish" ? String(res.statusCode) : "aborted";
+        console.warn(`mcp ${status} ms=${ms} pre=${tHandler - t0} leg=${leg} method=${method ?? "?"} protocol=${req.get("mcp-protocol-version") ?? "-"} accept=${req.get("accept") ?? "-"} ua=${req.get("user-agent") ?? "-"}`);
+      };
+      res.on("finish", () => {
+        diagnose("finish");
+        // A served tools/list is the tool set this app now holds (client_tools in db.ts).
+        const msgs = [req.body].flat() as { method?: string }[];
+        if (res.statusCode === 200 && msgs.some((m) => m?.method === "tools/list") && req.auth?.clientId) {
+          noteToolList.run(String(req.auth.extra?.userId ?? ""), req.auth.clientId, SERVER_VERSION, now());
+        }
+      });
+      // subscriptions/listen is a long-lived SSE stream the client holds open and hangs up on by design
+      // (Claude at ~295s, then reconnects), so its "abort" is the normal end, not a failure.
+      res.on("close", () => { if (!res.writableFinished && (req.body as { method?: string } | undefined)?.method !== "subscriptions/listen") diagnose("close"); });
+      try {
+        leg = (await isLegacyRequest(await toWebRequest(req, req.body), req.body)) ? "legacy" : "modern";
+        if (leg === "modern") return await modern(req, res, req.body);
+        // 2025-era: stateless, one JSON body per request, as before v2.
+        const server = serverFor(req.auth, entry);
+        const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+        res.on("close", () => { void transport.close(); void server.close(); });
+        await server.connect(transport);
+        await transport.handleRequest(req, res, req.body);
+      } catch (e) {
+        reportError(e, "mcp");
+        if (!res.headersSent) res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: (e as Error).message }, id: null });
       }
-    });
-    // subscriptions/listen is a long-lived SSE stream the client holds open and hangs up on by design
-    // (Claude at ~295s, then reconnects), so its "abort" is the normal end, not a failure.
-    res.on("close", () => { if (!res.writableFinished && (req.body as { method?: string } | undefined)?.method !== "subscriptions/listen") diagnose("close"); });
-    try {
-      leg = (await isLegacyRequest(await toWebRequest(req, req.body), req.body)) ? "legacy" : "modern";
-      if (leg === "modern") return await modern(req, res, req.body);
-      // 2025-era: stateless, one JSON body per request, as before v2.
-      const server = serverFor(req.auth);
-      const transport = new NodeStreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
-      res.on("close", () => { void transport.close(); void server.close(); });
-      await server.connect(transport);
-      await transport.handleRequest(req, res, req.body);
-    } catch (e) {
-      reportError(e, "mcp");
-      if (!res.headersSent) res.status(500).json({ jsonrpc: "2.0", error: { code: -32603, message: (e as Error).message }, id: null });
-    }
-  });
+    };
+  };
   const noSessions = (_req: express.Request, res: express.Response) => {
     res.status(405).set("Allow", "POST").json({ jsonrpc: "2.0", error: { code: -32000, message: "Method not allowed (stateless server: POST only)" }, id: null });
   };
-  app.get("/mcp", noSessions);
-  app.delete("/mcp", noSessions);
+  for (const e of Object.keys(ENTRIES) as Entry[]) {
+    app.post(ENTRIES[e].path, stampStart, bearerFor(e), express.json({ limit: "1mb" }), mcpPost(e));
+    app.get(ENTRIES[e].path, noSessions);
+    app.delete(ENTRIES[e].path, noSessions);
+  }
 
   // Each page rendered once at boot (FREE_CHANGE_CAP is read then too).
   const tools = toolCatalog();

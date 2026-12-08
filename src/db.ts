@@ -322,6 +322,8 @@ export function openDb(dataDir: string): DB {
   // The registered MCP client the account was created through (provider.ts, 2026-10-23): names the app for a connect the
   // app never finished (a Codex sign-in that never swapped its code for a token left no call or token to name it).
   if (!cols.has("signup_client_id")) db.exec("ALTER TABLE users ADD COLUMN signup_client_id TEXT");
+  // Which MCP URL a user first connected through (server.ts ENTRIES): 'analytics' for /analytics/mcp, else NULL (/mcp).
+  if (!cols.has("signup_entry")) db.exec("ALTER TABLE users ADD COLUMN signup_entry TEXT");
   // ad_conversions.kind gained 'oppref' (2026-11-15). SQLite can't alter a CHECK, so a table made before then is rebuilt.
   const adc = (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ad_conversions'").get() as { sql: string } | undefined)?.sql ?? "";
   if (adc && !adc.includes("'oppref'")) {
