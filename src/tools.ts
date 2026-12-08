@@ -22,7 +22,7 @@ import { adsReport, campaignDetails, conversionTracking, keywordsReport, searchT
 import { nextStep } from "./unreadable.js";
 
 const SERVER_NAME = "camberstack";
-export const SERVER_VERSION = "0.57.1";
+export const SERVER_VERSION = "0.57.2";
 
 const INSTRUCTIONS = `Camberstack connects the user's Google Ads account.
 Start with list_accounts. With several accounts (an agency's clients, or several brands), accounts_health checks every one at once for what needs attention, without using any of the plan's accounts. Answer the user's questions with account_overview, campaign_details, conversion_tracking, search_terms_report, ads_report and keywords_report; performance_trend (Plus and above) for what changed lately and why; run_gaql (read-only) for anything they don't cover. To change something: propose_changes → show the user the summary and ask for approval → apply_changes.
@@ -49,7 +49,7 @@ export type Entry = "ads" | "analytics";
 
 /** Put first on /analytics/mcp, the Google Analytics listing's URL: its users come for GA4, many with no Google Ads account. */
 const ANALYTICS_LEAD = `Camberstack connects the user's Google Analytics 4 properties, alongside Google Ads, Search Console, Merchant Center and Tag Manager.
-For Google Analytics, start with analytics_properties, then analytics_report for any GA4 question, analytics_landing_pages for where visitors land and whether they convert, and analytics_setup for how a property is set up (streams, key events, Google Ads links). Property 000000001 is a demo with sample data: say so when you use it.
+For Google Analytics, start with analytics_properties, then analytics_report for any GA4 question, analytics_landing_pages for where visitors land and whether they convert, and analytics_setup for how a property is set up (streams, key events, Google Ads links). Google Analytics property 000000001 is a demo with sample data: say so when you use it. Merchant Center's demo account has the same number, so a "property" or a GA4 question means the Google Analytics tools, never the Merchant Center ones.
 The rest of this applies when the user asks about Google Ads or the other services.
 
 `;

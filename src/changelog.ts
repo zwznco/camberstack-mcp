@@ -6,6 +6,7 @@
 export interface Release { version: string; date: string; summary: string; items?: string[] }
 
 export const CHANGELOG: Release[] = [
+  { version: "0.57.2", date: "2026-12-08", summary: "On https://camberstack.io/analytics/mcp, asking about demo property 000000001 now goes to the Google Analytics demo, not the Merchant Center demo that shares its number." },
   { version: "0.57.1", date: "2026-12-08", summary: "On https://camberstack.io/analytics/mcp, the disconnect tool now says it removes Camberstack's access to every Google service you added, not only Google Ads." },
   {
     version: "0.57.0", date: "2026-12-08",
