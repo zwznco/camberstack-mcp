@@ -6,6 +6,7 @@
 export interface Release { version: string; date: string; summary: string; items?: string[] }
 
 export const CHANGELOG: Release[] = [
+  { version: "0.57.5", date: "2026-12-08", summary: "Asking to change how a conversion imported from Google Analytics counts (one vs every) now tells you where to change it: Google Ads keeps its own Count setting for that conversion, separate from GA4, and only the Google Ads interface edits it. 0.57.4 could wrongly say nothing needed changing." },
   { version: "0.57.4", date: "2026-12-08", summary: "Asking to change how a conversion imported from Google Analytics counts now checks its key event in GA4: if it already counts the way you asked, you're told nothing needs changing; if not, your AI gets the exact GA4 change to propose." },
   { version: "0.57.3", date: "2026-12-08", summary: "Listing your Google Analytics properties now also names the demo property (sample data), so your AI can use it when you ask about the demo instead of saying it doesn't exist." },
   { version: "0.57.2", date: "2026-12-08", summary: "On https://camberstack.io/analytics/mcp, asking about demo property 000000001 now goes to the Google Analytics demo, not the Merchant Center demo that shares its number." },

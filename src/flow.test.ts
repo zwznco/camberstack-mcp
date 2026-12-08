@@ -3226,19 +3226,14 @@ describe("OAuth + MCP end to end", () => {
       .toContain("only for AD_CALL and WEBSITE_CALL");
     const cnt = await propose([{ type: "set_conversion_counting", conversion_action_id: "77", counting: "ONE_PER_CLICK" }]);
     expect(cnt.summary).toContain('"Signup" to count one conversion per click (was MANY_PER_CLICK)');
-    // A GA4 import's counting is GA4's: refused before Google is asked, with the key event's change, read from GA4.
+    // A GA4 import keeps its own Count in Google Ads, which only its UI changes: refused before Google is asked, with where.
     const ga4Counting = async () => (await call(token, "propose_changes", { customer_id: "1112223333",
       changes: [{ type: "set_conversion_counting", conversion_action_id: "78", counting: "ONE_PER_CLICK" }] })).text;
-    ga.keyEvents = [{ name: "properties/321/keyEvents/9", eventName: "generate_lead", countingMethod: "ONCE_PER_EVENT" }];
+    ga.keyEvents = [{ name: "properties/321/keyEvents/9", eventName: "generate_lead", countingMethod: "ONCE_PER_SESSION" }];
     const ga4Count = await ga4Counting();
     expect(ga4Count).toContain('"Site (web) generate_lead" is imported (GOOGLE_ANALYTICS_4_CUSTOM)');
-    expect(ga4Count).toContain("counts once per event in GA4 now. Recount it in GA4 instead: propose the Google Analytics change "
-      + "set_key_event_counting with property_id 321, event_name generate_lead, counting ONCE_PER_SESSION");
-    // Already counted that way: "already in place", not an error and nothing to approve (half the refusals, 2026-10-29 → 12-08).
-    ga.keyEvents[0].countingMethod = "ONCE_PER_SESSION";
-    const noop = JSON.parse(await ga4Counting());
-    expect(noop.status).toBe("already in place");
-    expect(noop.skipped[0]).toContain('"Site (web) generate_lead" already counts one per click: it\'s imported from GA4');
+    expect(ga4Count).toContain('Goals → Conversions → Summary → "Site (web) generate_lead" → Edit settings → Count → One');
+    expect(ga4Count).not.toContain("already in place");
     ga.keyEvents = [];
     expect(await ga4Counting()).toContain("isn't a key event in GA4 property 321 now");
 

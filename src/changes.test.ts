@@ -237,22 +237,22 @@ describe("schedules, devices, assets, AI Max, conversion settings", () => {
     expect(r.operations).toEqual([{ update: { resourceName: "customers/1/conversionActions/7", valueSettings: { defaultValue: 9 } }, updateMask: "value_settings.default_value" }]);
     expect(r.inverse).toEqual({ type: "set_conversion_settings", conversion_action_id: "7", default_value: 5 });
   });
-  it("set_conversion_counting on a GA4 import reads the key event: no-op when it already counts that way, else names the change", async () => {
-    const ads = { async search(): Promise<any[]> { return [{ conversionAction: { name: "Site (web) signup", type: "GOOGLE_ANALYTICS_4_CUSTOM", countingType: "MANY_PER_CLICK",
-      googleAnalytics4Settings: { propertyId: "321", eventName: "signup" } } }]; } };
+  it("set_conversion_counting on a GA4 import points to the Ads UI's own Count, not to GA4", async () => {
+    const ads = (countingType: string) => ({ async search(): Promise<any[]> { return [{ conversionAction: { name: "Site (web) signup", type: "GOOGLE_ANALYTICS_4_CUSTOM", countingType,
+      googleAnalytics4Settings: { propertyId: "321", eventName: "signup" } } }]; } });
     const change = { type: "set_conversion_counting", conversion_action_id: "7", counting: "ONE_PER_CLICK" } as const;
     const withKey = (c: string | null) => ({ ...pendingOf([]), keyEventCounting: async () => c });
-    // The case that set this off (2026-12-08): the AI had just marked the key event once per session, then asked Ads for one per click.
-    const same = await resolveChange(ads, "1", null, change, withKey("ONCE_PER_SESSION"));
+    // Ads keeps its own Count on a GA4 import: a key event counting once per session left the action at MANY_PER_CLICK (2026-12-08).
+    for (const p of [withKey("ONCE_PER_SESSION"), withKey("ONCE_PER_EVENT"), withKey(null), pendingOf([])]) {
+      const err = resolveChange(ads("MANY_PER_CLICK"), "1", null, change, p);
+      await expect(err).rejects.toThrow(/counts MANY_PER_CLICK now.*Google Ads keeps its own Count setting.*Goals → Conversions → Summary → "Site \(web\) signup" → Edit settings → Count → One/);
+      await expect(resolveChange(ads("MANY_PER_CLICK"), "1", null, change, p)).rejects.not.toThrow(/set_key_event_counting|already/);
+    }
+    await expect(resolveChange(ads("MANY_PER_CLICK"), "1", null, change, withKey("none"))).rejects.toThrow(/isn't a key event in GA4 property 321 now.*mark_key_event with property_id 321, event_name signup/);
+    // The Ads action itself already counts that way: a real no-op.
+    const same = await resolveChange(ads("ONE_PER_CLICK"), "1", null, change, withKey("ONCE_PER_EVENT"));
     expect(same.operations).toEqual([]);
-    expect(same.inverse).toBeUndefined();
-    expect(same.describe).toContain('already counts one per click: it\'s imported from GA4, where its key event "signup" counts once per session');
-    await expect(resolveChange(ads, "1", null, change, withKey("ONCE_PER_EVENT")))
-      .rejects.toThrow(/counts once per event in GA4 now\. Recount it in GA4 instead: propose the Google Analytics change set_key_event_counting with property_id 321, event_name signup, counting ONCE_PER_SESSION \(Ads' one per click\); this action follows it\. Or/);
-    await expect(resolveChange(ads, "1", null, change, withKey("none"))).rejects.toThrow(/isn't a key event in GA4 property 321 now.*mark_key_event with property_id 321, event_name signup, counting ONCE_PER_SESSION/);
-    // Analytics not granted (or unreadable): the recount, with how to check it isn't a no-op.
-    for (const p of [withKey(null), pendingOf([]), { ...pendingOf([]), keyEventCounting: async () => { throw new Error("no grant"); } }])
-      await expect(resolveChange(ads, "1", null, change, p)).rejects.toThrow(/set_key_event_counting .* this action follows it, unless the key event already counts that way \(analytics_setup/);
+    expect(same.describe).toContain('already counts one per click in Google Ads (ONE_PER_CLICK)');
   });
   it("set_conversion_settings changes a call action's length, undoes it, and refuses it on other types", async () => {
     const row = (type: string) => ({ async search(): Promise<any[]> { return [{ conversionAction: { name: "Calls", type, phoneCallDurationSeconds: "60",

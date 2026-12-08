@@ -1246,34 +1246,30 @@ export async function resolveChange(
       // user's proposal got MUTATE_NOT_ALLOWED + IMMUTABLE_FIELD + INVALID_VALUE at once, and stopped there (2026-10-26).
       const type = String(a.conversionAction.type ?? "");
       if (ANALYTICS_IMPORT.test(type)) {
-        // A GA4 import's counting is its key event's, which Camberstack can change (set_key_event_counting): before, this sent the
-        // user to GA4's admin, and the model tried mark_key_event, which leaves an existing key event alone (prod, 2026-10-28).
+        // Google Ads keeps its OWN Count (One / Every) on a GA4-imported action, separate from the key event's counting method in
+        // GA4, and only its UI changes it. 0.57.3-0.57.4 sent the AI to recount the key event instead, and 0.57.4 called a matching
+        // key event "already in place": false. Tested 2026-12-08, a key event set once per session left its Ads action at
+        // MANY_PER_CLICK 15+ min later (scripts/tool-errors README, support 3438531).
         const ga4 = type.startsWith("GOOGLE_ANALYTICS_4"), g = a.conversionAction.googleAnalytics4Settings;
-        const want = change.counting === "ONE_PER_CLICK" ? "ONCE_PER_SESSION" : "ONCE_PER_EVENT";
         const ads = change.counting === "ONE_PER_CLICK" ? "one per click" : "every conversion";
-        // Read the key event's counting when Analytics is granted: half the refusals offered a recount the key event already
-        // had (6 of 12, 3 users, 2026-10-29 → 12-08; the AI had just set it with mark_key_event), and of the 3 that needed one,
-        // none was made (scripts/tool-errors README).
+        const before = String(a.conversionAction.countingType ?? "");
+        if (before === change.counting) {
+          return { change, service: "conversionActions", operations: [],
+            describe: `Conversion action "${a.conversionAction.name}" already counts ${ads} in Google Ads (${before}). Nothing to change` };
+        }
+        // Not a key event at all: the action receives nothing whatever its Count, so that comes first (Camberstack can fix it).
         const now = ga4 && g?.propertyId && g?.eventName
           ? await pending.keyEventCounting?.(String(g.propertyId), String(g.eventName)).catch(() => null) ?? null : null;
-        if (now === want) {
-          return { change, service: "conversionActions", operations: [],
-            describe: `Conversion action "${a.conversionAction.name}" already counts ${ads}: it's imported from GA4, where its key event `
-              + `"${g.eventName}" counts ${want === "ONCE_PER_SESSION" ? "once per session" : "once per event"}, and Google Ads follows that `
-              + `whatever counting_type it lists for the action. Nothing to change` };
-        }
-        const recount = now === "none"
-          ? `"${g.eventName}" isn't a key event in GA4 property ${g.propertyId} now, so this action receives no conversions: propose the `
-            + `Google Analytics change mark_key_event with property_id ${g.propertyId}, event_name ${g.eventName}, counting ${want} (Ads' ${ads}). `
-          : ga4 && g?.propertyId && g?.eventName
-          ? (now ? `Its key event counts ${now === "ONCE_PER_SESSION" ? "once per session" : "once per event"} in GA4 now. ` : "")
-            + `Recount it in GA4 instead: propose the Google Analytics change set_key_event_counting with property_id ${g.propertyId}, `
-            + `event_name ${g.eventName}, counting ${want} (Ads' ${ads}); this action follows it`
-            + (now ? "" : `, unless the key event already counts that way (analytics_setup lists each key event's counting)`) + ". "
-          : ga4 ? "In GA4: Admin → Data display → Key events → the event's ⋮ → Change counting method (once per event, or once per session). "
-          : "Change it in the app that sends it (Firebase or the analytics tool). ";
-        throw new Error(`Conversion action "${a.conversionAction.name}" is imported (${type}), so its counting comes from ${ga4 ? "GA4" : "its source"}, `
-          + "and Google won't change it through the Google Ads API. " + recount
+        const missing = now === "none"
+          ? `Also, "${g.eventName}" isn't a key event in GA4 property ${g.propertyId} now, so this action receives no conversions at all: `
+            + `propose the Google Analytics change mark_key_event with property_id ${g.propertyId}, event_name ${g.eventName}. ` : "";
+        const where = ga4
+          ? `Google Ads keeps its own Count setting for this action, separate from how GA4 counts the key event (changing that in GA4 `
+            + `doesn't change this), and only the Google Ads interface edits it: Goals → Conversions → Summary → "${a.conversionAction.name}" `
+            + `→ Edit settings → Count → ${change.counting === "ONE_PER_CLICK" ? "One" : "Every"}. Tell the user that's where to change it. `
+          : "Change it in the app that sends it (Firebase or the analytics tool), or in the Google Ads interface if it offers the setting. ";
+        throw new Error(`Conversion action "${a.conversionAction.name}" is imported (${type}) and counts ${before} now; Google won't change `
+          + `an imported action's counting through the Google Ads API. ` + where + missing
           + "Or count with a different conversion action. Nothing was proposed.");
       }
       const before = a.conversionAction.countingType as "ONE_PER_CLICK" | "MANY_PER_CLICK";

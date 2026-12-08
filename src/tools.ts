@@ -22,7 +22,7 @@ import { adsReport, campaignDetails, conversionTracking, keywordsReport, searchT
 import { nextStep } from "./unreadable.js";
 
 const SERVER_NAME = "camberstack";
-export const SERVER_VERSION = "0.57.4";
+export const SERVER_VERSION = "0.57.5";
 
 const INSTRUCTIONS = `Camberstack connects the user's Google Ads account.
 Start with list_accounts. With several accounts (an agency's clients, or several brands), accounts_health checks every one at once for what needs attention, without using any of the plan's accounts. Answer the user's questions with account_overview, campaign_details, conversion_tracking, search_terms_report, ads_report and keywords_report; performance_trend (Plus and above) for what changed lately and why; run_gaql (read-only) for anything they don't cover. To change something: propose_changes → show the user the summary and ask for approval → apply_changes.
@@ -647,7 +647,7 @@ export function buildServer(session: () => UserSession, log: (c: ToolCall) => vo
     description: "Checks Google Analytics setup changes against the live property and stores them as a proposal with a plain-English summary; "
       + "nothing is changed. Show the summary to the user and apply only after they approve, with apply_changes (undo_changes reverses it). "
       + "Supported: create_ga4_property (a property plus a web stream; the applied result gives the measurement ID and the tag the site needs), "
-      + "mark_key_event / unmark_key_event (GA4's conversions), set_key_event_counting (also recounts a Google Ads import of it), link_google_ads / unlink_google_ads, register_custom_dimension / register_custom_metric (make a parameter reportable), set_custom_metric_unit, archive_custom_dimension / archive_custom_metric. Point out any ⚠ line before they approve.",
+      + "mark_key_event / unmark_key_event (GA4's conversions), set_key_event_counting (GA4 only: an Ads import keeps its own Count), link_google_ads / unlink_google_ads, register_custom_dimension / register_custom_metric (make a parameter reportable), set_custom_metric_unit, archive_custom_dimension / archive_custom_metric. Point out any ⚠ line before they approve.",
     inputSchema: { changes: z.array(PublicGaChangeSchema).min(1).max(20).describe("Changes to propose; several can go in one proposal") },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true },
   }, ({ changes }: { changes: unknown[] }) => session().propose(GA_TARGET, changes));
