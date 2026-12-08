@@ -515,7 +515,12 @@ function endDateOf(endDateTime: string | undefined): string {
  * resolved against the live account, so without this an "enable campaign" next to a budget change
  * warned about the old budget.
  */
-interface Pending { budgets: Map<string, number>; endDates: Map<string, string> }
+interface Pending {
+  budgets: Map<string, number>; endDates: Map<string, string>;
+  /** A GA4 key event's counting method (ONCE_PER_EVENT / ONCE_PER_SESSION), "none" when it isn't a key event, null when
+   *  Google Analytics can't be read (not granted, or an error). Set by the session; absent in tests and without it. */
+  keyEventCounting?: (propertyId: string, eventName: string) => Promise<string | null>;
+}
 
 export function pendingOf(changes: Change[]): Pending {
   const p: Pending = { budgets: new Map(), endDates: new Map() };
@@ -1244,10 +1249,27 @@ export async function resolveChange(
         // A GA4 import's counting is its key event's, which Camberstack can change (set_key_event_counting): before, this sent the
         // user to GA4's admin, and the model tried mark_key_event, which leaves an existing key event alone (prod, 2026-10-28).
         const ga4 = type.startsWith("GOOGLE_ANALYTICS_4"), g = a.conversionAction.googleAnalytics4Settings;
-        const recount = ga4 && g?.propertyId && g?.eventName
-          ? `Its key event can be recounted in GA4 instead: propose the Google Analytics change set_key_event_counting with property_id ${g.propertyId}, `
-            + `event_name ${g.eventName}, counting ${change.counting === "ONE_PER_CLICK" ? "ONCE_PER_SESSION" : "ONCE_PER_EVENT"} (Ads' `
-            + `${change.counting === "ONE_PER_CLICK" ? "one per click" : "every conversion"}); this action follows it. `
+        const want = change.counting === "ONE_PER_CLICK" ? "ONCE_PER_SESSION" : "ONCE_PER_EVENT";
+        const ads = change.counting === "ONE_PER_CLICK" ? "one per click" : "every conversion";
+        // Read the key event's counting when Analytics is granted: half the refusals offered a recount the key event already
+        // had (6 of 12, 3 users, 2026-10-29 → 12-08; the AI had just set it with mark_key_event), and of the 3 that needed one,
+        // none was made (scripts/tool-errors README).
+        const now = ga4 && g?.propertyId && g?.eventName
+          ? await pending.keyEventCounting?.(String(g.propertyId), String(g.eventName)).catch(() => null) ?? null : null;
+        if (now === want) {
+          return { change, service: "conversionActions", operations: [],
+            describe: `Conversion action "${a.conversionAction.name}" already counts ${ads}: it's imported from GA4, where its key event `
+              + `"${g.eventName}" counts ${want === "ONCE_PER_SESSION" ? "once per session" : "once per event"}, and Google Ads follows that `
+              + `whatever counting_type it lists for the action. Nothing to change` };
+        }
+        const recount = now === "none"
+          ? `"${g.eventName}" isn't a key event in GA4 property ${g.propertyId} now, so this action receives no conversions: propose the `
+            + `Google Analytics change mark_key_event with property_id ${g.propertyId}, event_name ${g.eventName}, counting ${want} (Ads' ${ads}). `
+          : ga4 && g?.propertyId && g?.eventName
+          ? (now ? `Its key event counts ${now === "ONCE_PER_SESSION" ? "once per session" : "once per event"} in GA4 now. ` : "")
+            + `Recount it in GA4 instead: propose the Google Analytics change set_key_event_counting with property_id ${g.propertyId}, `
+            + `event_name ${g.eventName}, counting ${want} (Ads' ${ads}); this action follows it`
+            + (now ? "" : `, unless the key event already counts that way (analytics_setup lists each key event's counting)`) + ". "
           : ga4 ? "In GA4: Admin → Data display → Key events → the event's ⋮ → Change counting method (once per event, or once per session). "
           : "Change it in the app that sends it (Firebase or the analytics tool). ";
         throw new Error(`Conversion action "${a.conversionAction.name}" is imported (${type}), so its counting comes from ${ga4 ? "GA4" : "its source"}, `

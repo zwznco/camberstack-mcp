@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inverseAfterApply, productGroupName, resolveChange } from "./changes.js";
+import { inverseAfterApply, pendingOf, productGroupName, resolveChange } from "./changes.js";
 import { AdsApiError } from "./google.js";
 
 /** A campaign that targets the United States and English only. */
@@ -236,6 +236,23 @@ describe("schedules, devices, assets, AI Max, conversion settings", () => {
     const r = await resolveChange(row("WEBPAGE"), "1", null, { type: "set_conversion_settings", conversion_action_id: "7", default_value: 9, click_window_days: 30 });
     expect(r.operations).toEqual([{ update: { resourceName: "customers/1/conversionActions/7", valueSettings: { defaultValue: 9 } }, updateMask: "value_settings.default_value" }]);
     expect(r.inverse).toEqual({ type: "set_conversion_settings", conversion_action_id: "7", default_value: 5 });
+  });
+  it("set_conversion_counting on a GA4 import reads the key event: no-op when it already counts that way, else names the change", async () => {
+    const ads = { async search(): Promise<any[]> { return [{ conversionAction: { name: "Site (web) signup", type: "GOOGLE_ANALYTICS_4_CUSTOM", countingType: "MANY_PER_CLICK",
+      googleAnalytics4Settings: { propertyId: "321", eventName: "signup" } } }]; } };
+    const change = { type: "set_conversion_counting", conversion_action_id: "7", counting: "ONE_PER_CLICK" } as const;
+    const withKey = (c: string | null) => ({ ...pendingOf([]), keyEventCounting: async () => c });
+    // The case that set this off (2026-12-08): the AI had just marked the key event once per session, then asked Ads for one per click.
+    const same = await resolveChange(ads, "1", null, change, withKey("ONCE_PER_SESSION"));
+    expect(same.operations).toEqual([]);
+    expect(same.inverse).toBeUndefined();
+    expect(same.describe).toContain('already counts one per click: it\'s imported from GA4, where its key event "signup" counts once per session');
+    await expect(resolveChange(ads, "1", null, change, withKey("ONCE_PER_EVENT")))
+      .rejects.toThrow(/counts once per event in GA4 now\. Recount it in GA4 instead: propose the Google Analytics change set_key_event_counting with property_id 321, event_name signup, counting ONCE_PER_SESSION \(Ads' one per click\); this action follows it\. Or/);
+    await expect(resolveChange(ads, "1", null, change, withKey("none"))).rejects.toThrow(/isn't a key event in GA4 property 321 now.*mark_key_event with property_id 321, event_name signup, counting ONCE_PER_SESSION/);
+    // Analytics not granted (or unreadable): the recount, with how to check it isn't a no-op.
+    for (const p of [withKey(null), pendingOf([]), { ...pendingOf([]), keyEventCounting: async () => { throw new Error("no grant"); } }])
+      await expect(resolveChange(ads, "1", null, change, p)).rejects.toThrow(/set_key_event_counting .* this action follows it, unless the key event already counts that way \(analytics_setup/);
   });
   it("set_conversion_settings changes a call action's length, undoes it, and refuses it on other types", async () => {
     const row = (type: string) => ({ async search(): Promise<any[]> { return [{ conversionAction: { name: "Calls", type, phoneCallDurationSeconds: "60",

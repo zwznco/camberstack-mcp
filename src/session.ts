@@ -2247,6 +2247,14 @@ export class UserSession {
     throw e;
   }
 
+  /** A GA4 key event's counting method, "none" if it isn't one, null when Google Analytics can't be read (not granted). */
+  private async keyEventCounting(property: string, event: string): Promise<string | null> {
+    try {
+      const r = await this.ga.admin("GET", `properties/${property}/keyEvents?pageSize=200`);
+      return ((r.keyEvents ?? []) as { eventName: string; countingMethod: string }[]).find((k) => k.eventName === event)?.countingMethod ?? "none";
+    } catch { return null; }
+  }
+
   /** Read what a change would do against the live account (Google Ads, Merchant Center), property (Google Analytics, Search Console) or container (Tag Manager). */
   private resolve(target: string, login: string | null, c: AnyChange, pending: ReturnType<typeof pendingOf>, gtm: TagManager = this.gtm): Promise<AnyResolved> {
     // Only reads, so a brief Google outage is retried once.
@@ -2254,7 +2262,7 @@ export class UserSession {
       : target === SC_TARGET ? resolveScChange(this.sc, c as ScChange)
       : target === GTM_TARGET ? resolveGtmChange(gtm, c as GtmChange)
       : isMcTarget(target) ? resolveMcChange(this.merchant, target.slice(3), c as McChange)
-      : resolveChange(this.ads, target, login, c as Change, pending)), true);
+      : resolveChange(this.ads, target, login, c as Change, { ...pending, keyEventCounting: (property, event) => this.keyEventCounting(property, event) })), true);
   }
 
   /** Write a resolved change; `validateOnly` is Google Ads' dry run (GA4 has none: re-resolving is its check). */
