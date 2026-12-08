@@ -75,7 +75,7 @@ describe("checkGaql against Google's field catalog", () => {
   });
   it("points a sub-field of a message at the message", () => {
     const [i] = checkGaql("SELECT recommendation.type, recommendation.impact.base_metrics.clicks FROM recommendation", cat);
-    expect(i).toContain("recommendation.impact.base_metrics.clicks doesn't exist");
+    expect(i).toContain("recommendation.impact.base_metrics.clicks isn't in Google's field catalog");
     expect(i).toContain("recommendation.impact");
   });
   it("names another resource's field written under this one, and where to query it (2026-10-16)", () => {
@@ -225,6 +225,24 @@ describe("checkGaql against Google's field catalog", () => {
     it("prefers the same distinctive name on another path to a list that lacks it", () => {
       add({ name: "asset", category: "RESOURCE", selectable: false, attributeResources: ["customer"] }, attr("asset.final_urls"), attr("asset.sitelink_asset.link_text"));
       expect(checkGaql("SELECT asset.sitelink_asset.link_text, asset.sitelink_asset.final_urls FROM asset", live)[0]).toContain("Closest usable FROM asset: asset.final_urls");
+    });
+    it("points at a parent selected whole instead of calling a field under it nonexistent (prod, 2026-12-07, #75060)", () => {
+      // Google: location_group.radius "may not be used in SELECT clause". Was: "doesn't exist", and proximity.radius_units offered.
+      add({ name: "campaign_criterion", category: "RESOURCE", selectable: false, attributeResources: ["campaign", "customer"] },
+        attr("campaign_criterion.type"), attr("campaign_criterion.location_group", "MESSAGE"),
+        attr("campaign_criterion.location_group.enable_customer_level_location_asset_set", "BOOLEAN"),
+        attr("campaign_criterion.proximity.radius_units"));
+      const i = checkGaql("SELECT campaign_criterion.type, campaign_criterion.location_group.radius, campaign_criterion.location_group.radius_units FROM campaign_criterion", live);
+      expect(i).toHaveLength(2);
+      for (const line of i) {
+        expect(line).not.toContain("doesn't exist");
+        expect(line).toContain("isn't in Google's field catalog");
+      }
+      // Named once, not on every field under the same parent.
+      expect(i.join(" ").split("Or select campaign_criterion.location_group whole").length).toBe(2);
+      // A plain unknown name with no such parent still doesn't exist.
+      expect(checkGaql("SELECT customer_user_access.access_role, customer_user_access.user_email FROM customer_user_access", live)[0])
+        .toContain("customer_user_access.user_email doesn't exist");
     });
     it("says the rest runs when the listed field is the only problem", () => {
       expect(checkGaql("SELECT customer_user_access.access_role, customer_user_access.user_email FROM customer_user_access", live)[0])
