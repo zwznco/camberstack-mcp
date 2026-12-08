@@ -3374,6 +3374,11 @@ describe("OAuth + MCP end to end", () => {
       expect(ads.instructions).toMatch(/^Camberstack connects the user's Google Ads account/);
       const names = (r: any) => r.tools.map((x: any) => x.name).sort();
       expect(names(await rpc("/analytics/mcp", "tools/list"))).toEqual(names(await rpc("/mcp", "tools/list")));
+      // Each listing's disconnect says what it does there; the Ads listing keeps its approved wording.
+      const disc = async (path: string) => (await rpc(path, "tools/list")).tools.find((x: any) => x.name === "disconnect");
+      expect((await disc("/analytics/mcp")).title).toBe("Disconnect Camberstack from Google");
+      expect((await disc("/analytics/mcp")).description).toContain("every Google service");
+      expect((await disc("/mcp")).title).toBe("Disconnect Google Ads");
       // A connection made through /mcp records no entry.
       googleUser.sub = "google-sub-ads-listing"; googleUser.email = "ads@example.com";
       await connect(undefined, "ads", "10.9.9.10");

@@ -6,6 +6,7 @@
 export interface Release { version: string; date: string; summary: string; items?: string[] }
 
 export const CHANGELOG: Release[] = [
+  { version: "0.57.1", date: "2026-12-08", summary: "On https://camberstack.io/analytics/mcp, the disconnect tool now says it removes Camberstack's access to every Google service you added, not only Google Ads." },
   {
     version: "0.57.0", date: "2026-12-08",
     summary: "Camberstack has a second address for apps that list it under Google Analytics: https://camberstack.io/analytics/mcp. It's the same connection with every tool, and your AI starts from your GA4 properties instead of Google Ads. Nothing changes if you connected through https://camberstack.io/mcp.",
