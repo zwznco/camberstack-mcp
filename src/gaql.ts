@@ -114,9 +114,14 @@ export function checkGaql(query: string, cat: Catalog): string[] {
   const from = cat.get(p.from);
   if (!from || from.category !== "RESOURCE") {
     const near = closest(p.from, [...cat.values()].filter((f) => f.category === "RESOURCE").map((f) => f.name));
-    if (near.length) return [`FROM ${p.from}: there is no such resource. Closest: ${near.join(", ")}.`];
     const named = fieldsNamed(p.from, cat);
-    return [`FROM ${p.from}: there is no such resource${named.length ? `. Fields with those words: ${named.join(", ")}` : ""}.`];
+    // A closest resource that shares one word loses to fields sharing more: customer_auto_asset_setting offered only
+    // customer, and the data is campaign.asset_automation_settings (prod, 2026-12-08, #75538).
+    if (near.length && !(named.names.length && named.score > sharedWords(p.from, near[0]!))) {
+      return [`FROM ${p.from}: there is no such resource. Closest: ${near.join(", ")}.`];
+    }
+    return [`FROM ${p.from}: there is no such resource${named.names.length ? `. Fields with those words: ${named.names.join(", ")}` : ""}`
+      + `${near.length ? `. Closest resource: ${near.join(", ")}` : ""}.`];
   }
   const usable = (f: FieldMeta) => fromAllows(from, f);
   const unknown = new Set<string>();
@@ -393,16 +398,35 @@ function sameElsewhere(name: string, from: string, cat: Catalog, said: Set<strin
  * Fields holding the words of a resource that doesn't exist: merchant_center_link is gone, and product_link.merchant_center
  * .merchant_center_id is what replaced it, which no resource name would show (prod, 2026-11-01). Two words at least.
  */
-function fieldsNamed(from: string, cat: Catalog): string[] {
-  const wanted = from.split("_").filter((w) => w.length >= 3);
-  if (wanted.length < 2) return [];
-  const hits = [...cat.values()].filter((f) => f.category !== "RESOURCE" && f.selectable !== false).map((f) => {
+function fieldsNamed(from: string, cat: Catalog): { names: string[]; score: number } {
+  const r = wordsNamed(from.split("_"), [...cat.values()].filter((f) => f.category !== "RESOURCE" && f.selectable !== false));
+  return { score: r.score, names: r.names.map((n) => (cat.get(n)?.category === "ATTRIBUTE" ? `${n} (FROM ${n.split(".")[0]})` : n)) };
+}
+
+/** A wanted word matches a name's word exactly, or as its start when 4+ letters: auto → automation, setting → settings. */
+const wordMatch = (w: string, have: string[]) => have.some((h) => h === w || (w.length >= 4 && h.startsWith(w)));
+
+/** How many of a's words b's name holds (by wordMatch). */
+function sharedWords(a: string, b: string): number {
+  const have = b.split(/[._]/);
+  return new Set(a.split(/[._]/).filter((w) => w.length >= 3 && wordMatch(w, have))).size;
+}
+
+/**
+ * The fields holding the most of these words (two at least), shortest names first, at most 3. For a resource only: tried
+ * on unknown fields too (2026-12-08), it offered campaign_budget.recommended_budget_amount_micros for campaign.daily_budget_micros,
+ * target_cpa.cpc_bid_ceiling_micros for maximize_clicks_cpc_bid_ceiling_micros, final_url_suffix for final_url_expansion_opt_out:
+ * about half of 20 replayed messages wrong, and a wrong name is followed as faithfully as a right one.
+ */
+function wordsNamed(words: string[], pool: FieldMeta[]): { names: string[]; score: number } {
+  const wanted = [...new Set(words.filter((w) => w.length >= 3))];
+  if (wanted.length < 2) return { names: [], score: 0 };
+  const hits = pool.map((f) => {
     const have = f.name.split(/[._]/);
-    return { f, score: wanted.filter((w) => have.includes(w)).length };
+    return { f, score: wanted.filter((w) => wordMatch(w, have)).length };
   }).filter((x) => x.score >= 2);
   const best = Math.max(0, ...hits.map((x) => x.score));
-  return hits.filter((x) => x.score === best).sort((a, b) => a.f.name.length - b.f.name.length).slice(0, 3)
-    .map(({ f }) => (f.category === "ATTRIBUTE" ? `${f.name} (FROM ${f.name.split(".")[0]})` : f.name));
+  return { score: best, names: hits.filter((x) => x.score === best).sort((a, b) => a.f.name.length - b.f.name.length).slice(0, 3).map(({ f }) => f.name) };
 }
 
 /** The most telling word of a field's last part (url_expansion_opt_out → expansion), to look it up by. */
