@@ -153,10 +153,17 @@ export function checkGaql(query: string, cat: Catalog): string[] {
         // alphabetical list, unretried 3 times by one user (prod, 2026-12-03/04).
         const ownName = name.split(".").length > 1 ? `${name.split(".").slice(0, -1).join(".")}.${name.split(".").at(-2)}_${name.split(".").at(-1)}` : "";
         const around = name.split(".").at(-1)!.includes("_") && near.some((c) => sameLeaf(c, name)) ? null : fieldsAround(name, cat, usable);
+        // Under a parent that's selected whole (campaign_criterion.location_group), a field the catalog omits may still be
+        // real: Google said location_group.radius "may not be used in SELECT", we said "doesn't exist" and offered
+        // proximity.radius_units, and the model dropped the radius (prod, 2026-12-07, #75060). The parent carries it.
+        const whole = wholeParent(name, cat, usable);
+        const gone = whole ? "isn't in Google's field catalog" : "doesn't exist";
+        const viaWhole = whole && !around?.startsWith("Select ") && !said.has(`whole:${whole}`) ? ` Or select ${whole} whole: it carries every field under it, listed or not.` : "";
+        if (viaWhole) said.add(`whole:${whole}`);
         if (around) {
           const same = sameElsewhere(name, p.from, cat, said);
           const likely = near[0] === ownName ? ` Most likely ${ownName}.` : "";
-          issues.push(listed.has(around) ? `${name} doesn't exist either.${likely}${same ? ` ${same}` : ""}` : `${name} doesn't exist.${likely}${same ? ` ${same}` : ""} ${around}`);
+          issues.push(listed.has(around) ? `${name} ${gone} either.${likely}${same ? ` ${same}` : ""}${viaWhole}` : `${name} ${gone}.${likely}${same ? ` ${same}` : ""} ${around}${viaWhole}`);
           listed.add(around);
           unknown.add(issues.at(-1)!);
           continue;
@@ -174,9 +181,9 @@ export function checkGaql(query: string, cat: Catalog): string[] {
           : linkedFirst(pool.filter((x) => !usable(x) && (near.length ? x.name.split(".").at(-1) === `${leaf}s` : sameField(x.name, name)))
             .map((x) => x.name).sort((a, b) => levenshtein(name, a) - levenshtein(name, b)), p.from, cat).slice(0, 4);
         const elsewhere = anywhere.map((c) => ownFrom(c, cat)).join(", ");
-        issues.push(`${name} doesn't exist${near.length ? `. Closest usable FROM ${p.from}: ${near.join(", ")}.` : ""}`
+        issues.push(`${name} ${gone}${near.length ? `. Closest usable FROM ${p.from}: ${near.join(", ")}.` : ""}`
           + (anywhere.length ? (near.length ? ` As a list, on other resources: ${elsewhere}.` : `. Closest, not usable FROM ${p.from}: ${elsewhere}.`)
-          : near.length ? "" : `. Drop it, or find the name with run_gaql: ${lookupQuery(keyWord(name))}`));
+          : near.length ? "" : `. Drop it, or find the name with run_gaql: ${lookupQuery(keyWord(name))}`) + viaWhole);
         unknown.add(issues.at(-1)!);
         continue;
       }
@@ -334,6 +341,16 @@ function fieldsAround(name: string, cat: Catalog, usable: (f: FieldMeta) => bool
   const inner = parts.slice(1, -1).find((x) => cat.get(x)?.category === "RESOURCE");
   const its = inner ? under(inner, () => true) : [];
   return its.length && short(its) ? `Fields under ${inner}, its own resource: ${its.join(", ")}; query them FROM ${inner}.` : null;
+}
+
+/** The deepest parent of an unknown name that Google lets you select whole (a MESSAGE under the resource), if any. */
+function wholeParent(name: string, cat: Catalog, usable: (f: FieldMeta) => boolean): string | null {
+  const parts = name.split(".");
+  for (let i = parts.length - 1; i >= 2; i--) {
+    const f = cat.get(parts.slice(0, i).join("."));
+    if (f) return f.category === "ATTRIBUTE" && f.dataType === "MESSAGE" && f.selectable !== false && usable(f) ? f.name : null;
+  }
+  return null;
 }
 
 /**
