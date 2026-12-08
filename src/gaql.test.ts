@@ -244,6 +244,17 @@ describe("checkGaql against Google's field catalog", () => {
       expect(checkGaql("SELECT customer_user_access.access_role, customer_user_access.user_email FROM customer_user_access", live)[0])
         .toContain("customer_user_access.user_email doesn't exist");
     });
+    it("names fields sharing more words than the closest resource does (prod, #75538)", () => {
+      add(attr("campaign.keyword_match_type"), attr("campaign.asset_automation_settings", "MESSAGE"),
+        attr("ad_group_ad.ad_group_ad_asset_automation_settings", "MESSAGE"),
+        { name: "customer_asset", category: "RESOURCE", selectable: false, attributeResources: ["customer"] }, attr("customer_asset.status"));
+      // Not for an unknown field: word matches there were about half wrong in replay (daily_budget_micros → recommended_budget_amount_micros).
+      expect(checkGaql("SELECT campaign.name, campaign.broad_match_keyword_asset_automation_status FROM campaign", live)[0]).toContain("Drop it, or find the name");
+      // Was: "Closest: customer", one shared word; auto and setting match automation and settings.
+      const [m] = checkGaql("SELECT customer_auto_asset_setting.status FROM customer_auto_asset_setting", live);
+      expect(m).toContain("FROM customer_auto_asset_setting: there is no such resource. Fields with those words: campaign.asset_automation_settings (FROM campaign)");
+      expect(m).toMatch(/Closest resource: customer\.$/);
+    });
     it("says the rest runs when the listed field is the only problem", () => {
       expect(checkGaql("SELECT customer_user_access.access_role, customer_user_access.user_email FROM customer_user_access", live)[0])
         .toContain("without it, the rest runs. Fields under customer_user_access: ");

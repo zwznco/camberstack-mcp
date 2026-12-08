@@ -8,7 +8,7 @@ export interface Release { version: string; date: string; summary: string; items
 export const CHANGELOG: Release[] = [
   {
     version: "0.56.1", date: "2026-12-08",
-    summary: "When your AI asks Google Ads for a detail Google only returns as part of a larger setting (such as the radius of a location group), the error now says to ask for that setting whole, instead of saying the detail doesn't exist.",
+    summary: "When your AI asks Google Ads for a detail Google only returns as part of a larger setting (such as the radius of a location group), the error now says to ask for that setting whole, instead of saying the detail doesn't exist. And when it asks for a report that doesn't exist, the error names the fields that hold what it was after, not just the nearest report name.",
   },
   {
     version: "0.56.0", date: "2026-12-07",
