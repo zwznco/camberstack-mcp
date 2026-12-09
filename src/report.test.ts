@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openDb, now } from "./db.js";
-import { buildReport, capUsage, MONTHLY, userDetail, windowStart } from "./report.js";
+import { buildReport, capUsage, chartSeries, MONTHLY, userDetail, windowStart } from "./report.js";
 import { setChangeCap } from "./plans.js";
 import { CHANGES_COUNTED_FROM } from "./session.js";
 
@@ -158,7 +158,7 @@ describe("buildReport", () => {
     expect(split.rows.map((r) => [r.existing, r.chatgpt, r.users])).toEqual([[1, 0, 1], [0, 1, 1]]);
   });
 
-  it("counts signups by hour today and by day otherwise, and retention by weeks since each user's own signup", () => {
+  it("charts signups and calls by day, and retention by weeks since each user's own signup", () => {
     const db = openDb(":memory:");
     const t = now(), u = db.prepare("INSERT INTO users (id, google_sub, email, plan, created_at) VALUES (?, ?, ?, 'free', ?)");
     u.run("old", "g1", "o@x.com", t - 15 * 86400);
@@ -167,8 +167,11 @@ describe("buildReport", () => {
     c.run(t - 15 * 86400 + 60, "old", 1);  // week 0
     c.run(t - 6 * 86400, "old", 1);        // week 1
     c.run(t - 86400, "old", 0);            // week 2, but failed
-    expect(buildReport(db, { days: 1, exclude: [] }).signupsHourly).toEqual([{ hour: 11, n: 1 }]);
-    expect(buildReport(db, { days: 30, exclude: [] }).signupsDaily.map((x) => x.n)).toEqual([1, 1]);
+    // The Charts tab: one row per day that had any; a failed call is a call and an error, but not an active user.
+    const ch = chartSeries(db, { days: 30, exclude: [] });
+    expect(ch.signups.map((x) => x.n)).toEqual([1, 1]);
+    expect(ch.calls.map((x) => [x.calls, x.users, x.errors])).toEqual([[1, 1, 0], [1, 1, 0], [1, 0, 1]]);
+    expect(chartSeries(db, { days: 30, exclude: ["n@x.com"] }).signups.map((x) => x.n)).toEqual([1]);
     const ret = buildReport(db, { days: 1, exclude: [] }).retention;
     // Weeks count from the signup, not the cohort's Monday: 15 days on is W2, still under way (done = 2). Tool calls alone
     // aren't retention any more: only applied changes are (the next test).

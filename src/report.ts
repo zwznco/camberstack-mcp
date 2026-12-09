@@ -127,6 +127,31 @@ export function capUsage(db: DB, exclude: string[], t = Math.floor(Date.now() / 
   return rows.sort((a, b) => Number(b.atCap) - Number(a.atCap) || b.stops - a.stops || b.used - a.used);
 }
 
+/**
+ * The Charts tab (admin.ts): one row per UTC day of the window that had any, for calls (with active users and errors),
+ * signups, and real-account changes applied. Same exclusions as buildReport. Days with nothing are left for the page to fill.
+ */
+export function chartSeries(db: DB, o: ReportOptions) {
+  const since = windowStart(o.days);
+  const ex = o.exclude.map((e) => e.toLowerCase());
+  const U = `(SELECT * FROM users WHERE lower(email) NOT IN (${ex.map(() => "?").join(",") || "''"}))`;
+  const q = <T>(sql: string, ...p: unknown[]) => db.prepare(sql.replaceAll("{U}", U)).all(...bind(sql, ex, p)) as T[];
+  return {
+    days: o.days,
+    since,
+    calls: q<{ day: string; calls: number; users: number; errors: number }>(
+      `SELECT date(at, 'unixepoch') day, count(*) calls, count(DISTINCT CASE WHEN c.ok = 1 THEN c.user_id END) users, sum(ok = 0) errors
+       FROM tool_calls c JOIN {U} u ON u.id = c.user_id WHERE at >= ? GROUP BY 1 ORDER BY 1`, since),
+    signups: q<{ day: string; n: number }>(
+      `SELECT date(created_at, 'unixepoch') day, count(*) n FROM {U} u WHERE created_at >= ? GROUP BY 1 ORDER BY 1`, since),
+    // By when applied, demo excluded, counted as the cap counts changes (CHANGES_IN), like the overview's Applied stat.
+    applied: q<{ day: string; users: number; changes: number }>(
+      `SELECT date(p.applied_at, 'unixepoch') day, count(DISTINCT p.user_id) users, coalesce(sum(${CHANGES_IN}), 0) changes FROM proposals p
+       JOIN {U} u ON u.id = p.user_id WHERE p.status = 'applied' AND p.applied_at >= ? AND p.customer_id != '${DEMO_CID}' GROUP BY 1 ORDER BY 1`, since),
+  };
+}
+export type ChartSeries = ReturnType<typeof chartSeries>;
+
 export function buildReport(db: DB, o: ReportOptions) {
   const since = windowStart(o.days);
   const ex = o.exclude.map((e) => e.toLowerCase());
@@ -212,15 +237,6 @@ export function buildReport(db: DB, o: ReportOptions) {
     daily: q<{ day: string; calls: number; users: number; errors: number }>(
       `SELECT date(at, 'unixepoch') day, count(*) calls, count(DISTINCT c.user_id) users, sum(ok = 0) errors
        FROM tool_calls c JOIN {U} u ON u.id = c.user_id WHERE at >= ? GROUP BY 1 ORDER BY 1`, since),
-    /** Today's window only: one row per UTC hour with calls (a single daily bar says nothing). */
-    hourly: o.days === 1 ? q<{ hour: number; calls: number; users: number; errors: number }>(
-      `SELECT cast(strftime('%H', at, 'unixepoch') AS int) hour, count(*) calls, count(DISTINCT c.user_id) users, sum(ok = 0) errors
-       FROM tool_calls c JOIN {U} u ON u.id = c.user_id WHERE at >= ? GROUP BY 1 ORDER BY 1`, since) : [],
-    /** Signups over the window, by UTC day, or by UTC hour for today (same shape as daily/hourly). */
-    signupsDaily: q<{ day: string; n: number }>(
-      `SELECT date(created_at, 'unixepoch') day, count(*) n FROM {U} u WHERE created_at >= ? GROUP BY 1 ORDER BY 1`, since),
-    signupsHourly: o.days === 1 ? q<{ hour: number; n: number }>(
-      `SELECT cast(strftime('%H', created_at, 'unixepoch') AS int) hour, count(*) n FROM {U} u WHERE created_at >= ? GROUP BY 1 ORDER BY 1`, since) : [],
     retention: retention(q),
     paywall: paywall(q, o.changeCapFrom || changeCapFrom() || undefined),
     /** Results-ready notes (result-notes.ts): raised, and followed by change_results within the hour. */

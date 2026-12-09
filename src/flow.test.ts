@@ -2506,7 +2506,7 @@ describe("OAuth + MCP end to end", () => {
     // A check raised and a preview (0.44.1): the Checks and Previews cards, and the preview's account in Recent calls.
     db.prepare("INSERT INTO tool_calls (at, user_id, tool, customer_id, ok, ms, bytes, flags) VALUES (unixepoch(), 'u_cust', 'account_overview', NULL, 1, 5, 10, 'preview:9998887777,conversions_stopped')").run();
     db.prepare("INSERT INTO account_previews (user_id, customer_id, at, kind) VALUES ('u_cust', '9998887777', unixepoch(), 'locked')").run();
-    const page = await fetch(`${admin}/?days=30`, { headers: { cookie } });
+    const page = await fetch(`${admin}/`, { headers: { cookie } });
     expect(page.status).toBe(200);
     const html = await page.text();
     // Cut 2026-11-23 (operator reads this on a phone): charts, funnel, permissions, use by service, top tools.
@@ -2520,17 +2520,17 @@ describe("OAuth + MCP end to end", () => {
     expect(html).not.toContain("owner@example.com</a>");   // only as the signed-in admin, never as a user
     expect(html).not.toContain("internal=1");
     // The other pages, and a user's own page with their Google permissions.
-    const users = await (await fetch(`${admin}/users?days=30`, { headers: { cookie } })).text();
+    const users = await (await fetch(`${admin}/users`, { headers: { cookie } })).text();
     expect(users).toContain("customer@example.com");
     expect(users).not.toContain("owner@example.com</a>");
     const id = users.match(/href="\/users\/([^"?]+)/)![1]!;
-    // The list follows the window, by last seen; ?all=1 keeps users idle past 90d reachable.
+    // The list is users seen today; ?all=1 keeps everyone reachable.
     const seen = db.prepare("SELECT last_seen_at, created_at FROM users WHERE id = ?").get(id) as { last_seen_at: number | null; created_at: number };
     db.prepare("UPDATE users SET last_seen_at = ?, created_at = ? WHERE id = ?").run(Math.floor(Date.now() / 1000) - 100 * 86400, 1, id);
-    const idle = await (await fetch(`${admin}/users?days=90`, { headers: { cookie } })).text();
+    const idle = await (await fetch(`${admin}/users`, { headers: { cookie } })).text();
     expect(idle).not.toContain(`href="/users/${id}`);
-    expect(idle).toContain('href="?days=90&all=1">all</a>');
-    expect(await (await fetch(`${admin}/users?days=90&all=1`, { headers: { cookie } })).text()).toContain(`href="/users/${id}`);
+    expect(idle).toContain('href="?all=1">all</a>');
+    expect(await (await fetch(`${admin}/users?all=1`, { headers: { cookie } })).text()).toContain(`href="/users/${id}`);
     db.prepare("UPDATE users SET last_seen_at = ?, created_at = ? WHERE id = ?").run(seen.last_seen_at, seen.created_at, id);
     const one = await fetch(`${admin}/users/${id}`, { headers: { cookie } });
     expect(one.status).toBe(200);
@@ -2541,19 +2541,28 @@ describe("OAuth + MCP end to end", () => {
     expect((await fetch(`${admin}/users/nope`, { headers: { cookie } })).status).toBe(404);
     // Errors tab (was Activity): only failed calls, grouped and one by one with who hit it; the old path redirects.
     db.prepare("INSERT INTO tool_calls (at, user_id, tool, customer_id, ok, ms, bytes, error) VALUES (unixepoch(), 'u_cust', 'run_gaql', '1112223333', 0, 5, 10, 'boom <b>')").run();
-    const errors = await (await fetch(`${admin}/errors?days=30`, { headers: { cookie } })).text();
+    const errors = await (await fetch(`${admin}/errors`, { headers: { cookie } })).text();
     expect(errors).toMatch(/Errors by message[\s\S]*boom &lt;b&gt;/);
     expect(errors).toMatch(/Each error[\s\S]*customer@example\.com/);
     expect(errors).not.toContain("<code>account_overview</code>");  // successful calls aren't listed
     const moved = await fetch(`${admin}/activity?days=30`, { headers: { cookie }, redirect: "manual" });
     expect(moved.headers.get("location")).toBe("/errors?days=30");
     expect((await fetch(`${admin}/feedback`, { headers: { cookie } })).status).toBe(404);
+    // Charts (2026-12-09): the only tab with the 7/30/90 filter; the others show today and carry no filter.
+    const charts = await (await fetch(`${admin}/charts?days=7`, { headers: { cookie } })).text();
+    expect(charts).toMatch(/Signups per day[\s\S]*Active users per day[\s\S]*Calls per day[\s\S]*Changes applied per day/);
+    expect(charts).toContain('<a class="on" href="?days=7">7d</a>');
+    expect((charts.match(/class="chart"/g) ?? []).length).toBe(4);
+    expect((charts.match(/<div class="(zero)?" style/g) ?? []).length).toBe(4 * 7);   // one bar per day, empty days drawn
+    expect(await (await fetch(`${admin}/charts?days=1`, { headers: { cookie } })).text()).toContain('<a class="on" href="?days=30">30d</a>');
+    expect((await (await fetch(`${admin}/charts?format=json`, { headers: { cookie } })).json()).days).toBe(30);
+    expect(html).not.toContain("?days=");
     const revenue = await fetch(`${admin}/revenue`, { headers: { cookie } });
     expect(revenue.status).toBe(200);
     expect(await revenue.text()).toContain("Cancelled");
     // A Free user whose AI asked about plans is on the Users tab's warm list.
     db.prepare("INSERT INTO tool_calls (at, user_id, tool, ok, ms, bytes) VALUES (?, ?, 'billing', 1, 10, 10)").run(Math.floor(Date.now() / 1000), id);
-    const asked = await (await fetch(`${admin}/users?days=30`, { headers: { cookie } })).text();
+    const asked = await (await fetch(`${admin}/users`, { headers: { cookie } })).text();
     expect(asked).toContain("Asked about plans");
     expect(asked.slice(asked.indexOf("Asked about plans"), asked.indexOf("Asked about plans") + 2000)).toContain(`href="/users/${id}`);
     // The Cap tab: in the nav and rendered only with the change cap on.
@@ -2564,9 +2573,9 @@ describe("OAuth + MCP end to end", () => {
       expect(capHtml).toContain("At cap");
       expect(capHtml).toContain("Hit the cap");
       expect(capHtml).toContain("Counting");
-      expect(capHtml).toContain('href="/cap?days=');
+      expect(capHtml).toContain('href="/cap"');
       // First in the nav while the cap is on.
-      expect(capHtml.indexOf('href="/cap?days=')).toBeLessThan(capHtml.indexOf('href="/?days='));
+      expect(capHtml.indexOf('href="/cap"')).toBeLessThan(capHtml.indexOf('href="/"'));
     } finally { setChangeCap(null); }
     expect((await fetch(`${admin}/users`, { redirect: "manual" })).status).toBe(302);  // every page is behind sign-in
     // Announcements: preset cards; a preset's page previews it and has the Send button; a POST from another site is refused;

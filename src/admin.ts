@@ -8,7 +8,7 @@ import type { DB } from "./db.js";
 import type { GoogleCreds } from "./google.js";
 import { SignIn } from "./signin.js";
 import { startLoginAs } from "./account.js";
-import { buildReport, capUsage, type CapRow, MONTHLY, permissionLabels, RETENTION_WEEKS, SCOPE_LABELS, userDetail, windowStart, type Report, type UserDetail } from "./report.js";
+import { buildReport, capUsage, chartSeries, type ChartSeries, type CapRow, MONTHLY, permissionLabels, RETENTION_WEEKS, SCOPE_LABELS, userDetail, windowStart, type Report, type UserDetail } from "./report.js";
 import { now } from "./db.js";
 import { DEMO_CID } from "./demo.js";
 import { GA_TARGET } from "./ga4-changes.js";
@@ -65,12 +65,12 @@ export function mountAdmin(app: Express, d: AdminDeps): SignIn | null {
     res.redirect(302, "/");
   });
   site.post("/logout", (req, res) => { auth.close(req, res); res.redirect(303, d.baseUrl); });
-  // Every page takes the same filter: ?days=1|7|30|90 (whole UTC days; 1 is today). The operator's and testers' accounts
-  // (ADMIN_EMAILS, PRO_EMAILS) are always left out. ?all=1 lists every user on /users, whenever last seen.
+  // Every tab but Charts shows today (whole UTC day since 00:00): the operator only ever read Today (2026-12-09), so the
+  // 7/30/90 filter lives on Charts alone (?days=7|30|90, default 30). The operator's and testers' accounts (ADMIN_EMAILS,
+  // PRO_EMAILS) are always left out. ?all=1 lists every user on /users, whenever last seen.
   const view = (req: Request) => {
-    const days = [1, 7, 30, 90].includes(Number(req.query.days)) ? Number(req.query.days) : 7;
-    const report = buildReport(d.db, { days, exclude: [...d.internalEmails] });
-    return { days, all: req.query.all === "1", report, cap: capUsage(d.db, [...d.internalEmails]) };
+    const report = buildReport(d.db, { days: 1, exclude: [...d.internalEmails] });
+    return { days: 1, all: req.query.all === "1", report, cap: capUsage(d.db, [...d.internalEmails]) };
   };
   const pages: Record<string, (v: ReturnType<typeof view>) => string> = {
     "/": overviewPage, "/users": usersPage, "/errors": errorsPage, "/revenue": revenuePage, "/cap": capPage,
@@ -82,6 +82,12 @@ export function mountAdmin(app: Express, d: AdminDeps): SignIn | null {
       if (!who) { res.redirect(302, "/login"); return; }
       h(req, res, who);
     });
+  get("/charts", (req, res, who) => {
+    const days = CHART_DAYS.includes(Number(req.query.days)) ? Number(req.query.days) : 30;
+    const series = chartSeries(d.db, { days, exclude: [...d.internalEmails] });
+    if (req.query.format === "json") { res.json(series); return; }
+    res.type("html").send(shell("/charts", who, view(req), chartsPage(series), undefined, days));
+  });
   // Old bookmarks: Activity became Errors (2026-11-23).
   site.get("/activity", (req, res) => { res.redirect(302, `/errors${req.url.slice("/activity".length)}`); });
   for (const [path, render] of Object.entries(pages)) {
@@ -92,11 +98,12 @@ export function mountAdmin(app: Express, d: AdminDeps): SignIn | null {
     });
   }
   get("/users/:id", (req, res, who) => {
-    const v = view(req);
+    // A user's own page reads their last 30 days: today alone is empty for anyone not seen today.
+    const v = { ...view(req), days: USER_DAYS };
     const u = userDetail(d.db, String(req.params.id), windowStart(v.days));
     if (!u) { res.status(404).send("No such user."); return; }
     if (req.query.format === "json") { res.json(u); return; }
-    const heading = `<a class="muted" href="/users${qs(v)}">Users</a> <span class="dim">/</span> ${esc(u.user.email)} ${planBadge(u.user.plan, Boolean(u.user.stripe_sub))}${
+    const heading = `<a class="muted" href="/users">Users</a> <span class="dim">/</span> ${esc(u.user.email)} ${planBadge(u.user.plan, Boolean(u.user.stripe_sub))}${
       d.internalEmails.has(u.user.email.toLowerCase()) ? ` <span class="chip">internal</span>` : ""}`;
     res.type("html").send(shell("/users", who, v, userPage(u, v), heading));
   });
@@ -171,7 +178,11 @@ const renews = (t: number | null, cancelling: boolean) => {
 const when = (t: number | null) => (t ? `<span title="${date(t)} UTC">${ago(t)}</span>` : `<span class="dim">—</span>`);
 const num = (n: number | null | undefined) => `<span class="n">${(n ?? 0).toLocaleString("en-US")}</span>`;
 const bad = (n: number) => (n ? `<span class="n bad">${n}</span>` : `<span class="n dim">0</span>`);
-const qs = (v: Pick<View, "days">) => `?days=${v.days}`;
+/** Windows the Charts tab offers (whole UTC days, counting today); a user's page reads USER_DAYS. */
+const CHART_DAYS = [7, 30, 90];
+const USER_DAYS = 30;
+/** Tabs whose numbers are windowed (today; a user's own page, USER_DAYS), labelled as such beside the heading. */
+const TODAY_TABS = ["/", "/users", "/errors", "/revenue"];
 /** The window in words: "today", or "7d" counting today. `lastW` and `inW` read as a phrase ("last 7d", "in 7d"). */
 const range = (days: number) => (days === 1 ? "today" : `${days}d`);
 const lastW = (days: number) => (days === 1 ? "today" : `last ${days}d`);
@@ -181,7 +192,7 @@ function errorText(e: string | null): string {
   const m = /^(Google [\w ]+? API \d{3}): ([A-Z][A-Z0-9_]{3,}) ([\s\S]*)$/.exec(e ?? "");
   return m ? `<span title="${esc(e)}"><span class="chip badc">${esc(m[2]!)}</span> ${esc(m[3]!)}</span>` : `<span title="${esc(e)}">${esc(e)}</span>`;
 }
-const userLink = (v: View, id: string, email: string) => `<a href="/users/${encodeURIComponent(id)}${qs(v)}">${esc(email)}</a>`;
+const userLink = (_v: View, id: string, email: string) => `<a href="/users/${encodeURIComponent(id)}">${esc(email)}</a>`;
 const cid = (c: string | null) => (c ? `<code>${esc(c.replace(/^(\d{3})(\d{3})(\d{4})$/, "$1-$2-$3"))}</code>` : `<span class="dim">—</span>`);
 
 const SHORT: Record<string, string> = { "Google Ads": "Ads", "Search Console": "GSC", "Search Console read-only": "GSC read", "GA4 read": "GA4", "GA4 edit": "GA4 edit", "Merchant Center": "MC", "Tag Manager": "GTM" };
@@ -217,7 +228,8 @@ const EXTERNAL: [string, string][] = [
   ["GitHub", "https://github.com/zwznco/camberstack-mcp"],
 ];
 
-function shell(path: string, who: string, v: View, body: string, heading?: string): string {
+/** `chartDays`: the Charts tab's window, the only page with the 7/30/90 filter. */
+function shell(path: string, who: string, v: View, body: string, heading?: string, chartDays?: number): string {
   // Counts as of page load (no live polling): users all time, tool errors in the window (red), paying users.
   const errs = v.report.errorsInWindow;
   const nav: [string, string, string][] = [
@@ -225,8 +237,9 @@ function shell(path: string, who: string, v: View, body: string, heading?: strin
     ...(changeCap() ? [["/cap", "Cap", (() => { const n = v.cap.filter((r) => r.atCap).length; return n ? `<b class="bad" title="${n} Free users at the cap now">${n}</b>` : ""; })()] as [string, string, string]] : []),
     ["/", "Overview", ""],
     ["/users", "Users", String(v.report.funnel.all.connected)],
-    ["/errors", "Errors", errs ? `<b class="bad" title="${errs} tool errors in this range">${errs}</b>` : ""],
+    ["/errors", "Errors", errs ? `<b class="bad" title="${errs} tool errors today">${errs}</b>` : ""],
     ["/revenue", "Revenue", String(v.report.funnel.all.paid || "")],
+    ["/charts", "Charts", ""],
     ["/announcements", "Announcements", ""],
   ];
   const title = nav.find(([p]) => p === path)?.[1] ?? "";
@@ -272,6 +285,10 @@ td{padding:7px 14px;border-bottom:1px solid var(--line);white-space:nowrap;verti
 .chip.okc{color:var(--ok);border-color:var(--ok)}.chip.badc{color:var(--bad);border-color:var(--bad)}
 .dim{color:var(--dim)}.bad{color:var(--bad)}.ok{color:var(--ok)}.muted{color:var(--muted)}
 .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--dim)}.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}
+.chart{display:flex;align-items:flex-end;gap:2px;height:120px;padding:14px 14px 0}.chart.dense{gap:1px}
+.chart div{flex:1;position:relative;overflow:hidden;background:var(--bar);opacity:.85;min-height:2px;border-radius:2px 2px 0 0}.chart div:hover{opacity:1}
+.chart div.zero{background:var(--line)}.chart i{position:absolute;left:0;right:0;bottom:0;background:var(--bad)}
+.axis{display:flex;justify-content:space-between;gap:8px;padding:6px 14px 10px;color:var(--dim);font:11px ui-monospace,Menlo,monospace}.axis b{font-weight:400}
 .err{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-width:90ch}.err .chip{vertical-align:1px}
 dl{display:grid;grid-template-columns:max-content 1fr;gap:8px 20px;margin:0;padding:14px}dt{color:var(--muted)}dd{margin:0;min-width:0;overflow-wrap:anywhere}
 button{font:inherit;font-size:12px;background:none;border:1px solid var(--line);color:var(--muted);border-radius:6px;padding:3px 10px;cursor:pointer}button:hover{color:var(--fg)}
@@ -290,11 +307,12 @@ table.stack .err{max-width:none}
 }
 </style></head><body><div class="app">
 <aside><div class="brand">camberstack<span>/admin</span></div><nav>${nav.map(([p, l, c]) =>
-  `<a class="${p === path ? "on" : ""}" href="${p}${qs(v)}">${l}<em>${c}</em></a>`).join("")}</nav>
+  `<a class="${p === path ? "on" : ""}" href="${p}">${l}<em>${c}</em></a>`).join("")}</nav>
 <div class="ext"><span>Links</span>${EXTERNAL.map(([l, href]) => `<a href="${href}" target="_blank" rel="noopener">${l} <i>↗</i></a>`).join("")}</div>
 <div class="who"><span title="${esc(who)}">${esc(who)}</span><form method="post" action="/logout"><button>Sign out</button></form></div></aside>
-<main><div class="top"><h1>${heading ?? title}</h1><div class="tools"${path === "/announcements" ? ' style="display:none"' : ""}>
-<span class="seg" title="Whole days in UTC, counting today">${[1, 7, 30, 90].map((d) => `<a class="${d === v.days ? "on" : ""}" href="?days=${d}">${d === 1 ? "Today" : `${d}d`}</a>`).join("")}</span></div></div>
+<main><div class="top"><h1>${heading ?? title}</h1><div class="tools">${chartDays ? `
+<span class="seg" title="Whole days in UTC, counting today">${CHART_DAYS.map((d) => `<a class="${d === chartDays ? "on" : ""}" href="?days=${d}">${d}d</a>`).join("")}</span>`
+  : TODAY_TABS.includes(path) ? `<span class="dim" title="Whole UTC days, counting today">${v.days === 1 ? "today" : `last ${v.days}d`} · UTC</span>` : ""}</div></div>
 ${body}
 <footer class="mfoot">${EXTERNAL.map(([l, href]) => `<a href="${href}" target="_blank" rel="noopener">${l} ↗</a>`).join("")}
 <span>${esc(who)} · <form method="post" action="/logout" style="display:inline"><button>Sign out</button></form></span></footer>
@@ -323,7 +341,7 @@ ${previewsCard(v)}
 ${historyCard(v)}
 ${card("Latest signups", table(["user", "plan", ["signed up", "r"]], [...r.users].sort((a, b) => b.created_at - a.created_at).slice(0, 6)
     .map((u) => [userLink(v, u.id, u.email), planBadge(u.plan, u.paying), `<span class="r">${when(u.created_at)}</span>`])),
-    `<a class="muted" href="/users${qs(v)}">all users →</a>`)}`;
+    `<a class="muted" href="/users">all users →</a>`)}`;
 }
 
 /**
@@ -422,7 +440,7 @@ function usersPage(v: View): string {
   // Users seen in the window (last seen, else signed up); ?all=1 keeps everyone, so users idle past 90d stay reachable.
   const users = v.all ? r.users : r.users.filter((u) => (u.last_seen_at ?? u.created_at) >= since);
   const shown = v.all && users.length < r.funnel.all.connected ? `${users.length} of ${r.funnel.all.connected} users` : `${users.length} users`;
-  const toggle = v.all ? `all time · <a href="${qs(v)}">seen ${inW(v.days)}</a>` : `seen ${inW(v.days)} · <a href="${qs(v)}&all=1">all</a>`;
+  const toggle = v.all ? `all time · <a href="/users">seen ${inW(v.days)}</a>` : `seen ${inW(v.days)} · <a href="?all=1">all</a>`;
   return switchingCard(v) + askedPlansCard(v) + retentionCard(v) + sharingCard(v, true) + card(shown, table(["user", "plan", "signed up", "last seen", ["calls", "r"], ["errors", "r"], ["applied", "r"], ["accounts", "r"], "app"],
     users.map((u) => [userLink(v, u.id, u.email), planBadge(u.plan, u.paying),
       when(u.created_at), when(u.last_seen_at), num(u.calls), bad(u.errors), num(u.applied), usedOf(u.used_accounts, u.ads_accounts, u.ads_managers),
@@ -577,6 +595,54 @@ function errorsPage(v: View): string {
 ${card("Each error", table(["error", "user", "tool", "account", "when"], r.recentErrors.map((c) => [`<span class="err">${errorText(c.error)}</span>`,
     userLink(v, c.id, c.email), `<code>${esc(c.tool)}</code> <span class="muted">${esc(c.client)}</span>`, cid(c.customer_id), when(c.at)]), "No errors in this window.", "stack")
     .replaceAll('<td><span class="err">', '<td class="wrap"><span class="err">'), `<small>${w} · last ${r.recentErrors.length}</small>`)}`;
+}
+
+/** Every UTC day of the window, oldest first, with that day's row or `zero` (days with nothing have no row). */
+function fill<T extends object>(s: ChartSeries, rows: ({ day: string } & T)[], zero: T): ({ day: string } & T)[] {
+  const by = new Map(rows.map((r) => [r.day, r]));
+  return Array.from({ length: s.days }, (_, i) => {
+    const day = new Date((s.since + i * 86400) * 1000).toISOString().slice(0, 10);
+    return { ...zero, ...by.get(day), day };
+  });
+}
+
+/** One bar per day scaled to the tallest, the exact numbers on hover, first/last day and a legend under it. */
+function bars<B extends { day: string }>(rows: B[], value: (b: B) => number, title: (b: B) => string, legend: string, inner: (b: B) => string = () => ""): string {
+  const max = Math.max(1, ...rows.map(value));
+  return `<div class="chart${rows.length > 45 ? " dense" : ""}">${rows.map((b) => {
+    const n = value(b);
+    return `<div class="${n ? "" : "zero"}" style="height:${n ? Math.max(2, Math.round((100 * n) / max)) : 1}%" title="${b.day}: ${title(b)}">${inner(b)}</div>`;
+  }).join("")}</div>
+<div class="axis"><span>${rows[0]!.day.slice(5)}</span><span>${legend}</span><span>${rows.at(-1)!.day.slice(5)}</span></div>`;
+}
+
+const sum = <B>(rows: B[], f: (b: B) => number) => rows.reduce((a, b) => a + f(b), 0);
+const plural = (n: number, one: string, many = `${one}s`) => `${n.toLocaleString("en-US")} ${n === 1 ? one : many}`;
+
+/**
+ * Charts (back 2026-12-09, cut from Overview and Users 2026-11-23): signups, active users, calls with errors, and changes
+ * applied, one bar per UTC day. The only tab with the 7/30/90 filter; every other tab is today.
+ */
+function chartsPage(s: ChartSeries): string {
+  const calls = fill(s, s.calls, { calls: 0, users: 0, errors: 0 });
+  const signups = fill(s, s.signups, { n: 0 });
+  const applied = fill(s, s.applied, { users: 0, changes: 0 });
+  const w = `last ${s.days}d · UTC`;
+  const peak = <B>(rows: B[], f: (b: B) => number) => Math.max(0, ...rows.map(f));
+  const nCalls = sum(calls, (b) => b.calls), nErrors = sum(calls, (b) => b.errors), nSignups = sum(signups, (b) => b.n), nChanges = sum(applied, (b) => b.changes);
+  return `<div class="stats">
+${stat("Signups", num(nSignups), `${(nSignups / s.days).toFixed(1)} a day`)}
+${stat("Active users a day", num(Math.round(sum(calls, (b) => b.users) / s.days)), `avg · peak ${peak(calls, (b) => b.users)}`)}
+${stat("Calls", num(nCalls), nCalls ? `${((100 * nErrors) / nCalls).toFixed(1)}% errors` : "")}
+${stat("Changes applied", num(nChanges), `${(nChanges / s.days).toFixed(1)} a day`)}
+</div>
+${card("Signups per day", bars(signups, (b) => b.n, (b) => plural(b.n, "signup"), `peak ${peak(signups, (b) => b.n)}/day`), `<small>${w}</small>`)}
+${card("Active users per day", bars(calls, (b) => b.users, (b) => `${plural(b.users, "user")} · ${plural(b.calls, "call")}`, `peak ${peak(calls, (b) => b.users)}/day`),
+    `<small title="Users with at least one call that ran">${w}</small>`)}
+${card("Calls per day", bars(calls, (b) => b.calls, (b) => `${plural(b.calls, "call")} · ${plural(b.errors, "error")}`, `peak ${peak(calls, (b) => b.calls)}/day · <b class="bad">■</b> errors`,
+    (b) => (b.errors ? `<i style="height:${Math.round((100 * b.errors) / b.calls)}%"></i>` : "")), `<small>${w}</small>`)}
+${card("Changes applied per day", bars(applied, (b) => b.changes, (b) => `${plural(b.changes, "change")} · ${plural(b.users, "user")}`, `peak ${peak(applied, (b) => b.changes)}/day`),
+    `<small title="Real accounts only (demo left out), counted as the change cap counts them">${w}</small>`)}`;
 }
 
 function revenuePage(v: View): string {
