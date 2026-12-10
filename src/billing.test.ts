@@ -37,7 +37,8 @@ describe("Agency plan billing", () => {
   const db = openDb(":memory:");
   const stripe = fakeStripe();
   const paidCalls: [string, string][] = [];
-  const billing = new Billing({ db, baseUrl: "http://x", signingKey: Buffer.alloc(32, 1), fetch: stripe.f, onPaid: (id, p) => { paidCalls.push([id, p]); },
+  const switchCalls: string[] = [];
+  const billing = new Billing({ db, baseUrl: "http://x", signingKey: Buffer.alloc(32, 1), fetch: stripe.f, onPaid: (id, p) => { paidCalls.push([id, p]); }, onSwitch: (id, from, to) => { switchCalls.push(`${id}:${from}>${to}`); },
     stripe: { secretKey: "sk", proPriceId: PRO, agencyPriceId: AGENCY, plusPriceId: "price_plus" } });
   let base = "";
   let server: ReturnType<ReturnType<typeof express>["listen"]>;
@@ -161,6 +162,8 @@ describe("Agency plan billing", () => {
     await billing.sweep();
     expect(db.prepare("SELECT src FROM plan_events WHERE user_id = 'c' AND kind = 'switch' ORDER BY rowid").all().map((r: any) => r.src))
       .toEqual(["pro>agency", "agency>pro"]);
+    // The operator is told of each switch once (paid-alert.ts notifySwitched); ending is onCancel's/the sweep's, not a switch.
+    expect(switchCalls.filter((c) => c.startsWith("c:"))).toEqual(["c:pro>agency", "c:agency>pro"]);
   });
 
   it("sends a paying user who wants the other plan to the billing portal, never a second checkout", async () => {

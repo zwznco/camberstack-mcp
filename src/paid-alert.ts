@@ -2,14 +2,15 @@
  * New-subscriber alert: mail the operator when someone starts a paid plan. billing.ts's onPaid fires once per new
  * subscription (the /upgraded page, a paywall refresh or the hourly sweep, whichever settles it first), so this sends
  * once per subscription; the subscription id is the Resend idempotency key, for a retry inside Resend's window.
- * Switches between paid plans in Stripe's portal and cancellations aren't new subscriptions and aren't mailed.
+ * A switch between paid plans in Stripe's portal (billing.ts onSwitch, from the hourly sweep) gets its own alert, notifySwitched,
+ * as does a cancellation (notifyCancelled): neither is a new subscription. Before 2026-12-09 switches weren't mailed at all.
  * Internal accounts (ADMIN_EMAILS, PRO_EMAILS) are left out, so testing checkout doesn't mail. Never throws.
  */
 import type { DB } from "./db.js";
 import { now } from "./db.js";
 import { sendMail } from "./lifecycle.js";
 import { esc } from "./pages.js";
-import { planLabel, planPrice, type Plan } from "./plans.js";
+import { PAID_PLANS, planLabel, planPrice, type Plan } from "./plans.js";
 
 export interface PaidAlertDeps {
   db: DB;
@@ -63,6 +64,28 @@ export async function notifyCancelled(d: PaidAlertDeps, userId: string, plan: Pl
     await sendMail(d.mail.apiKey, { from: d.mail.from, to: [d.to], subject, text, html }, d.fetch, `cancel:${userId}:${endsAt ?? 0}`);
   } catch (e) {
     console.error(`cancel alert: ${(e as Error).message}`);
+  }
+}
+
+/** A subscriber moved between paid plans (billing.ts onSwitch). Once per switch the sweep sees; never throws. */
+export async function notifySwitched(d: PaidAlertDeps, userId: string, from: Plan, to: Plan, t = now()): Promise<void> {
+  try {
+    const u = d.db.prepare("SELECT email, created_at FROM users WHERE id = ?").get(userId) as { email: string; created_at: number } | undefined;
+    const email = u?.email ?? userId;
+    if (d.internalEmails.has(email.toLowerCase())) return;
+    const rank = (p: Plan) => (PAID_PLANS as readonly string[]).indexOf(p);
+    const way = rank(to) > rank(from) ? "Upgraded" : "Downgraded";
+    const fromL = `${planLabel(from)} (${price(from)})`, toL = `${planLabel(to)} (${price(to)})`;
+    const link = d.adminUrl ? `${d.adminUrl}/users/${encodeURIComponent(userId)}` : "";
+    const subject = `${way} ${planLabel(from)} → ${planLabel(to)}: ${email}`;
+    const text = [`${email} switched Camberstack from ${fromL} to ${toL} in Stripe's billing portal.`,
+      `They get the plan_switch email confirming it.`, ...(link ? ["", link] : [])].join("\n");
+    const html = `<p><strong>${esc(email)}</strong> switched Camberstack from ${esc(fromL)} to ${esc(toL)} in Stripe's billing portal.</p>
+<p style="color:#666">They get the plan_switch email confirming it.</p>${link ? `<p><a href="${esc(link)}">Open in admin</a></p>` : ""}`;
+    if (!d.mail) { console.log(`switch alert (mail off): ${subject}`); return; }
+    await sendMail(d.mail.apiKey, { from: d.mail.from, to: [d.to], subject, text, html }, d.fetch, `switch:${userId}:${from}>${to}:${t}`);
+  } catch (e) {
+    console.error(`switch alert: ${(e as Error).message}`);
   }
 }
 

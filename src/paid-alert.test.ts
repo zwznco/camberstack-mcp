@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { openDb, now } from "./db.js";
-import { notifyPaid, renderPaid } from "./paid-alert.js";
+import { notifyPaid, notifySwitched, renderPaid } from "./paid-alert.js";
 
 describe("new-subscriber alert", () => {
   const db = openDb(":memory:");
@@ -36,5 +36,19 @@ describe("new-subscriber alert", () => {
     expect(sent[0].key).toBe("paid:sub_1");
     const broken = (async () => new Response("no", { status: 500 })) as typeof fetch;
     await expect(notifyPaid({ ...d, fetch: broken }, "u1", "pro", "sub_3")).resolves.toBeUndefined();
+  });
+
+  it("mails the operator on a switch between paid plans, up or down, never for an internal account", async () => {
+    const { sent, f } = capture();
+    const d = { db, internalEmails: new Set(["op@example.com"]), mail: { apiKey: "k", from: "a@x" }, to: "op@x", adminUrl: "https://admin.x", fetch: f };
+    await notifySwitched(d, "u1", "pro", "agency", 100);
+    await notifySwitched(d, "u1", "agency", "pro", 200);
+    await notifySwitched(d, "me", "pro", "agency", 300);
+    expect(sent.map((s) => s.body.subject)).toEqual(["Upgraded Pro → Agency: Buyer@example.com", "Downgraded Agency → Pro: Buyer@example.com"]);
+    expect(sent[0].body.text).toContain("from Pro ($15/month) to Agency ($49/month)");
+    expect(sent[0].body.text).toContain("https://admin.x/users/u1");
+    expect(sent[0].key).toBe("switch:u1:pro>agency:100");
+    const broken = (async () => new Response("no", { status: 500 })) as typeof fetch;
+    await expect(notifySwitched({ ...d, fetch: broken }, "u1", "pro", "agency")).resolves.toBeUndefined();
   });
 });

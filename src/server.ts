@@ -34,7 +34,7 @@ import { readCookie } from "./http.js";
 import { initErrorReporting, reportError } from "./sentry.js";
 import { teeToFile } from "./logfile.js";
 import { ErrorAlerts, stuckNow, UNSUPPORTED_PREFIX } from "./alerts.js";
-import { notifyCancelled, notifyPaid } from "./paid-alert.js";
+import { notifyCancelled, notifyPaid, notifySwitched } from "./paid-alert.js";
 import { PageSpeedClient } from "./pagespeed.js";
 const DRAIN_FILE = "/tmp/drain";
 
@@ -89,6 +89,7 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
     void notifyPaid(alertDeps, id, plan, subId);
   },
     onCancel: (id, plan, endsAt) => { void notifyCancelled(alertDeps, id, plan, endsAt); },
+    onSwitch: (id, from, to) => { void notifySwitched(alertDeps, id, from, to); },
     signingKey: deriveKey(cfg.encryptionKey, "billing-links") });
   // Every page and email that lists the plans reads this (plans.ts agency75On).
   setAgency75(billing.agency75Enabled);

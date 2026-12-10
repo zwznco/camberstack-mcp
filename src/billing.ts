@@ -35,6 +35,8 @@ export interface BillingDeps {
   onPaid?: (userId: string, plan: Plan, subId: string) => void;
   /** Told once when a renewing subscription is set to cancel at period end (paid-alert.ts mails the operator). */
   onCancel?: (userId: string, plan: Plan, endsAt: number | null) => void;
+  /** Told once when the sweep sees a move between paid plans (the billing portal; paid-alert.ts mails the operator). */
+  onSwitch?: (userId: string, from: Plan, to: Plan) => void;
 }
 
 export class Billing {
@@ -200,7 +202,10 @@ export class Billing {
       const plan = LIVE.has(sub.status) ? this.planOf(sub) : "free";
       // Back on Free: approvals made while paid were unlimited, so the change cap counts from now (session.ts capCounted).
       // A move between paid plans (the billing portal) is a funnel event; lifecycle.ts's plan_switch email reads it.
-      if (plan !== p.plan && plan !== "free") this.track(p.id, "switch", `${p.plan}>${plan}`);
+      if (plan !== p.plan && plan !== "free") {
+        this.track(p.id, "switch", `${p.plan}>${plan}`);
+        try { this.d.onSwitch?.(p.id, p.plan, plan); } catch { /* an alert must not break the sweep */ }
+      }
       if (plan !== p.plan) this.d.db.prepare(`UPDATE users SET plan = ?${plan === "free" ? ", paid_ended_at = ?" : ""} WHERE id = ?`)
         .run(...(plan === "free" ? [plan, now(), p.id] : [plan, p.id]));
       if (plan !== "free") this.savePeriod(p.id, sub);
