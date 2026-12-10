@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { openDb } from "./db.js";
 import { NotGrantedError } from "./google.js";
-import { AnalyticsClient, DEMO_PROPERTY, DemoAnalytics, PropertySlots, landingPages, listProperties, report } from "./ga4.js";
+import { AnalyticsClient, DEMO_PROPERTY, DemoAnalytics, GaPermissionError, PropertySlots, landingPages, listProperties, permissionHint, report } from "./ga4.js";
+import { isUnexpected } from "./sentry.js";
 import { toolCatalog } from "./tools.js";
 import { gaInverseAfterApply, gaNoteAfterApply, gaSetup, resolveGaChange, writeGa } from "./ga4-changes.js";
 
@@ -433,5 +434,37 @@ describe("archive by parameter name", () => {
     expect((await resolveGaChange(ga, { type: "register_custom_metric", property_id: P, parameter_name: "tip_amount", unit: "CURRENCY" })).operations).toHaveLength(1);
     await expect(resolveGaChange(ga, { type: "archive_custom_metric", property_id: P, parameter_name: "nope" })).rejects.toThrow(/has no custom metric customEvent:nope/);
     await expect(resolveGaChange(ga, { type: "archive_custom_dimension", property_id: P, parameter_name: "form_id", scope: "USER" })).rejects.toThrow(/has no custom dimension customUser:form_id/);
+  });
+});
+
+describe("GA4 403 on a property", () => {
+  const denied = json({ error: { code: 403, message: "The caller does not have permission", status: "PERMISSION_DENIED" } }, 403);
+  const summaries = () => json({ accountSummaries: [{ account: "accounts/1", displayName: "Acme", propertySummaries: [
+    { property: "properties/11", displayName: "Acme site" }, { property: "properties/12", displayName: "Acme shop" }] }] });
+
+  it("names the properties this login can read when it can't read the one asked for", async () => {
+    const ga = client((u) => u.includes("accountSummaries") ? summaries() : denied.clone());
+    const e = await ga.admin("GET", "properties/99/keyEvents").catch((x: Error) => x);
+    expect(e).toBeInstanceOf(GaPermissionError);
+    expect((e as Error).message).toBe("Google Analytics API 403: The caller does not have permission → this Google login can't read property 99."
+      + ' The properties it can read: 11 "Acme site", 12 "Acme shop". Use one of those; if the user meant another, access comes from an'
+      + " Administrator of that property adding this Google account in Google Analytics (Admin → Property access management).");
+    const r = await ga.runReport("99", { startDate: "a", endDate: "b", dimensions: [], metrics: ["sessions"], limit: 1 }).catch((x: Error) => x);
+    expect((r as Error).message).toContain("can't read property 99");
+  });
+
+  it("says the role is short when the login does see the property", async () => {
+    const ga = client((u) => u.includes("accountSummaries") ? summaries() : denied.clone());
+    const e = await ga.admin("POST", "properties/11/keyEvents", { eventName: "x" }).catch((x: Error) => x);
+    expect((e as Error).message).toContain('can open property 11 ("Acme site"), but its role there doesn\'t allow this (changes need the Editor role or above)');
+  });
+
+  it("falls back to analytics_properties when the list can't be read, and says so when it is empty", async () => {
+    expect(permissionHint("5", false, null)).toBe(" → this Google login can't read property 5. Use a property_id exactly as analytics_properties lists it.");
+    expect(permissionHint("5", false, [])).toContain("It can read no Google Analytics property at all");
+  });
+
+  it("isn't reported as a bug", () => {
+    expect(isUnexpected(new GaPermissionError("x"))).toBe(false);
   });
 });

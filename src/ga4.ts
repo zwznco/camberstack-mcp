@@ -76,6 +76,30 @@ const SLOW_HINT = " → Google Analytics gave up on this report after about a mi
   + " Don't run the same report again unchanged: a lighter one usually returns. Use a shorter date range, fewer dimensions"
   + " (detailed ones like pagePath, landingPage or date multiply the work) or a lower limit, and run reports one at a time.";
 
+/** A GA4 403 on a property this login can't read, or can't change: the user's situation, not a bug (sentry.ts). */
+export class GaPermissionError extends Error {}
+
+/**
+ * Appended to a GA4 403 "permission" on a property. Google's text ("The caller does not have permission") gave the AI no
+ * way forward: 3 users 2026-12-07 → 12-10, one session ended on it, one AI had called analytics_setup on a property it never
+ * listed. Reads the login's properties and says which case it is.
+ */
+export function permissionHint(propertyId: string, write: boolean, listed: Property[] | null): string {
+  const access = "access comes from an Administrator of that property adding this Google account in Google Analytics (Admin → Property access management)";
+  const own = listed?.find((p) => p.property_id === propertyId);
+  if (own) {
+    return ` → this Google login can open property ${propertyId} ("${own.name}"), but its role there doesn't allow this`
+      + (write ? " (changes need the Editor role or above)" : "")
+      + ": an Administrator of that property raises this Google account's role in Google Analytics (Admin → Property access management).";
+  }
+  const names = (listed ?? []).slice(0, 10).map((p) => `${p.property_id} "${p.name}"`);
+  const more = listed && listed.length > 10 ? `, and ${listed.length - 10} more` : "";
+  return ` → this Google login can't read property ${propertyId}.`
+    + (listed === null ? " Use a property_id exactly as analytics_properties lists it."
+      : names.length ? ` The properties it can read: ${names.join(", ")}${more}. Use one of those; if the user meant another, ${access}.`
+      : ` It can read no Google Analytics property at all: ${access}, or the user connects with the Google account that holds it.`);
+}
+
 /** One user's view of the GA4 Admin and Data APIs. */
 export class AnalyticsClient implements Analytics {
   /** `quotaWaits`: how long a read waits before each retry of a 429, while the in-flight requests holding the quota finish. */
@@ -110,6 +134,11 @@ export class AnalyticsClient implements Analytics {
     if (!res.ok) {
       if (scopeMissing(res.status, text)) throw new NotGrantedError("analytics", this.grantLink(), method !== "GET" && url.startsWith(ADMIN_API));  // a report is a POST too
       const msg = /^\s*</.test(text) ? "Google returned a server error page with no details." : googleMessage(text);
+      const named = /\/properties\/(\d+)/.exec(url)?.[1];
+      if (res.status === 403 && named && /permission/i.test(msg)) {
+        const listed = await this.summaries().then((s) => s.properties, () => null);
+        throw new GaPermissionError(`Google Analytics API 403: ${msg}${permissionHint(named, !read, listed)}`);
+      }
       const hint = res.status === 429 ? QUOTA_HINT : property && res.status >= 500 && ms >= 10_000 ? SLOW_HINT : "";
       throw new Error(`Google Analytics API ${res.status}: ${msg}${hint}`);
     }
