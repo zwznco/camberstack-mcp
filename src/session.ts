@@ -291,6 +291,9 @@ export const hasLimit = (query: string) => LIMIT_TAIL.test(query.replace(/[\s;]+
 /** The query without its trailing LIMIT, PARAMETERS kept: undoes capLimit's addition. */
 export const dropLimit = (query: string) => query.replace(/\s*\blimit\s+\d+(?=(\s+parameters\b[\s\S]*)?$)/i, "");
 
+/** Tools that take an account but never pass the plan gate (checkAccount): nothing may stand between a user and undoing a change. */
+const UNGATED = ["change_history", "undo_changes", "billing"];
+
 export class UserSession {
   readonly ads: Ads;
   readonly sc: ResolvingSearchConsole;
@@ -408,15 +411,21 @@ export class UserSession {
     return this.usage(pool).map((u) => u.c);
   }
 
-  /** accountsInUse, most recently used first, with when each was last used. Merchant Center accounts (mc:<id>) are their own pool. */
+  /**
+   * accountsInUse, most recently used first, with when each was last used. Merchant Center accounts (mc:<id>) are their own pool.
+   * The ungated tools don't count: they pass any customer_id, so counting them made an account active without the gate. A Free
+   * user's AI, refused a second account, called change_history on it and that account became the plan's; another change_history
+   * flipped it back (duosco, 2026-12-07 and 12-10).
+   */
   private usage(pool: Pool = "ads"): { c: string; last: number }[] {
 
     // max(id): a same-second tie goes to the later call, so switch_account's account is the active one.
     return this.deps.db.prepare(`SELECT customer_id c, max(at) last FROM tool_calls
         WHERE user_id = ? AND ok = 1 AND customer_id IS NOT NULL AND customer_id NOT IN (?, ?, ?, ?, ?) AND (customer_id LIKE 'mc:%') = ? AND at >= ?
+          AND tool NOT IN (${UNGATED.map(() => "?").join(", ")})
         GROUP BY customer_id ORDER BY last DESC, max(id) DESC, c`)
       .all(this.user.id, DEMO_CID, GA_TARGET, SC_TARGET, GTM_TARGET, `mc:${DEMO_MERCHANT}`, pool === "mc" ? 1 : 0,
-        Math.max(now() - ACCOUNT_WINDOW_DAYS * 86400, this.user.plan_reset_at ?? 0)) as { c: string; last: number }[];
+        Math.max(now() - ACCOUNT_WINDOW_DAYS * 86400, this.user.plan_reset_at ?? 0), ...UNGATED) as { c: string; last: number }[];
   }
 
   /**

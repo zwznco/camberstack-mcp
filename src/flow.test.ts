@@ -1108,6 +1108,12 @@ describe("OAuth + MCP end to end", () => {
       refused_account: "9998887777", upgrade: { plan: "pro", accounts_included: 5 } });
     expect(limit.upgrade.upgrade_url).toBe(link);
     expect(blocked.text).not.toMatch(/word for word|Show the user/i);
+    // change_history takes any account and is never gated, but it doesn't take one for the plan: it used to make the refused
+    // account the active one, a switch around the gate (duosco, 2026-12-07).
+    expect((await call(token, "change_history", { customer_id: "999-888-7777" })).isError).toBeFalsy();
+    const still = await call(token, "account_overview", { customer_id: "999-888-7777", days: 30 });
+    expect(still.text).toContain("1 at a time (active: 1112223333), with no switching between them");
+    expect((await call(token, "account_overview", { customer_id: "1112223333", days: 30 })).text).not.toContain("Plan limit:");
 
     // ChatGPT connections (known by their chatgpt.com redirect) get the same limit with no plan pitch or checkout link:
     // its plugin guidelines bar promoting upgrades. The one link is /plans, which its guidelines allow (facts only).
