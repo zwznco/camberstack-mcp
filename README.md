@@ -25,6 +25,10 @@ login, since Google's API quota is shared by everyone; applying approved changes
 [Connect Google Ads to ChatGPT](https://camberstack.io/google-ads-chatgpt) · [every tool](https://camberstack.io/tools) ·
 [Cursor, VS Code and others](https://camberstack.io/#setup)
 
+**Watch the 2-minute ChatGPT setup** (install, Google sign-in, then negative keywords proposed and applied on the demo account):
+
+<a href="https://www.youtube.com/watch?v=InH2JyhhNsc"><img src="brand/readme-chatgpt-video.png" width="480" alt="Video: Connect Google Ads to ChatGPT, a 2-minute setup on the demo account"></a>
+
 ## Ask it things like
 
 - "Which searches am I paying for that already rank in the top 3 organically?"

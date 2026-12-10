@@ -72,6 +72,11 @@ footer a{color:var(--muted);margin-right:16px}
 .legal h2{font-size:20px;margin-top:36px}
 ol.steps>li{margin-bottom:28px}
 .shot{display:block;width:100%;max-width:340px;height:auto;margin-top:12px;border:1px solid var(--line);border-radius:12px}
+.video{position:relative;display:block;aspect-ratio:16/9;max-width:760px;margin:12px 0 8px;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#000;box-shadow:0 8px 24px -12px rgba(20,24,20,.18)}
+.video img,.video iframe{display:block;width:100%;height:100%;border:0;object-fit:cover}
+.video .play{position:absolute;left:50%;top:50%;width:72px;height:72px;margin:-36px 0 0 -36px;border-radius:50%;background:rgba(20,24,20,.78);transition:background .15s}
+.video .play::after{content:"";position:absolute;left:29px;top:22px;border-style:solid;border-width:14px 0 14px 22px;border-color:transparent transparent transparent #fff}
+.video:hover .play{background:var(--accent)}
 .url{display:flex;align-items:center;gap:10px;background:var(--code);border-radius:8px;padding:8px 8px 8px 14px;margin:8px 0 24px}
 .url code{background:none;padding:0;flex:1;font-size:15px;overflow-x:auto;white-space:nowrap}
 .cmd{display:flex;align-items:flex-start;gap:10px;background:var(--code);border-radius:8px;padding:8px 8px 8px 14px;margin:8px 0 16px}
@@ -268,6 +273,27 @@ export function cmd(text: string): string {
 /** A guide screenshot from brand/shots/ (served at /shots/). */
 const shot = (file: string, w: number, h: number, alt: string) =>
   `<img class="shot" src="/shots/${file}" width="${w}" height="${h}" alt="${alt}" loading="lazy">`;
+
+/**
+ * The horizontal "Connect Google Ads to ChatGPT" tutorial on YouTube (~/screen-recorder, 2026-12-10). Shown as a self-hosted
+ * poster linking to YouTube; the youtube-nocookie player loads only on click, so the page still makes no third-party request
+ * until the visitor asks for the video. Without JS the poster is a plain link to YouTube.
+ */
+const CHATGPT_TUTORIAL = {
+  id: "InH2JyhhNsc", name: "Connect Google Ads to ChatGPT (2-minute setup, no developer token)", duration: "PT2M11S", uploadDate: "2026-12-09",
+  description: "Install the Camberstack plugin from ChatGPT's plugin directory, sign in with Google, and ask about your Google Ads account. On the demo account: search terms wasting spend, negative keyword proposals, approve and apply.",
+};
+const videoEmbed = (v: typeof CHATGPT_TUTORIAL, poster: string) =>
+  `<a class="video" href="https://www.youtube.com/watch?v=${v.id}" data-yt="${v.id}" aria-label="Play video: ${esc(v.name)}">` +
+  `<img src="/shots/${poster}" width="1280" height="720" alt="" loading="lazy"><span class="play"></span></a>` +
+  `<script>document.addEventListener("click",function(e){var a=e.target.closest("a[data-yt]");if(!a||e.ctrlKey||e.metaKey||e.shiftKey)return;e.preventDefault();` +
+  `var f=document.createElement("iframe");f.src="https://www.youtube-nocookie.com/embed/"+a.dataset.yt+"?autoplay=1&rel=0";f.title=a.getAttribute("aria-label");` +
+  `f.allow="autoplay; encrypted-media; picture-in-picture; fullscreen";f.allowFullscreen=true;` +
+  `var d=document.createElement("div");d.className="video";d.appendChild(f);a.replaceWith(d)})</script>`;
+const videoJsonLd = (v: typeof CHATGPT_TUTORIAL, baseUrl: string, poster: string) => ({
+  "@type": "VideoObject", name: v.name, description: v.description, duration: v.duration, uploadDate: v.uploadDate,
+  thumbnailUrl: `${baseUrl}/shots/${poster}`, embedUrl: `https://www.youtube.com/embed/${v.id}`, contentUrl: `https://www.youtube.com/watch?v=${v.id}`,
+});
 
 /** The homepage's Google Ads change list, grouped. The full list is /tools (built from the tool definitions). */
 const CHANGE_GROUPS: [string, string][] = [
@@ -636,9 +662,10 @@ export function chatgptGuidePage(baseUrl: string): string {
     description: "Connect your Google Ads account to ChatGPT with a plugin. No developer token or Google Cloud project: add Camberstack from ChatGPT's plugin directory, sign in with Google, then ask about your account.",
     jsonLd: {
       "@context": "https://schema.org", "@type": "TechArticle",
-      headline: "Connect Google Ads to ChatGPT", url: `${baseUrl}/google-ads-chatgpt`, dateModified: "2026-10-21",
+      headline: "Connect Google Ads to ChatGPT", url: `${baseUrl}/google-ads-chatgpt`, dateModified: "2026-12-10",
       author: { "@type": "Organization", name: "Camberstack", url: baseUrl },
       about: { "@type": "SoftwareApplication", name: "Camberstack", url: baseUrl },
+      video: videoJsonLd(CHATGPT_TUTORIAL, baseUrl, "chatgpt-tutorial.webp"),
     },
     body: `
 ${guideHero({
@@ -651,6 +678,9 @@ no Google Cloud project.`,
   aside: demoWindow("@Camberstack "),
 })}
 ${guideBody(`
+<h2 id="video">Watch the 2-minute setup</h2>
+<p>Install, Google sign-in, then a first question on the demo account: search terms wasting spend, negative keywords proposed, approved and applied.</p>
+${videoEmbed(CHATGPT_TUTORIAL, "chatgpt-tutorial.webp")}
 <h2 id="setup">Set it up</h2>
 <ol class="steps">
 <li>Open <a href="https://chatgpt.com/plugins/plugin_asdk_app_6ad5f787afc88191b997b629bbb30866">Camberstack in ChatGPT's plugin directory</a>, and click <strong>Install plugin</strong>. It's listed as
