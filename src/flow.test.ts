@@ -3397,6 +3397,11 @@ describe("OAuth + MCP end to end", () => {
       expect((await disc("/analytics/mcp")).title).toBe("Disconnect Camberstack from Google");
       expect((await disc("/analytics/mcp")).description).toContain("every Google service");
       expect((await disc("/mcp")).title).toBe("Disconnect Google Ads");
+      // Each call records the URL it came in on, so the admin can tell the listings apart (both register as "ChatGPT").
+      const uid = (db.prepare("SELECT id FROM users WHERE google_sub = 'google-sub-ga-listing'").get() as { id: string }).id;
+      await rpc("/analytics/mcp", "tools/call", { name: "list_accounts", arguments: {} });
+      await rpc("/mcp", "tools/call", { name: "list_accounts", arguments: {} });
+      expect(db.prepare("SELECT entry FROM tool_calls WHERE user_id = ? AND tool = 'list_accounts' ORDER BY id").all(uid)).toEqual([{ entry: "analytics" }, { entry: null }]);
       // A connection made through /mcp records no entry.
       googleUser.sub = "google-sub-ads-listing"; googleUser.email = "ads@example.com";
       await connect(undefined, "ads", "10.9.9.10");

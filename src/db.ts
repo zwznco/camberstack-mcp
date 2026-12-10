@@ -94,7 +94,8 @@ CREATE TABLE IF NOT EXISTS tool_calls (
   bytes        INTEGER NOT NULL, -- size of the result text
   query_shape  TEXT,             -- run_gaql and merchant_report: the query with every value replaced by ? (gaql.ts queryShape)
   service      TEXT,             -- Google services a real (non-demo) call used, comma-joined (tools.ts servicesOf), for the reports
-  reach_days   INTEGER           -- how far back the call's data reaches, in days (reach.ts); null with no window
+  reach_days   INTEGER,          -- how far back the call's data reaches, in days (reach.ts); null with no window
+  entry        TEXT              -- the MCP URL the call came in on (server.ts ENTRIES): 'analytics', else NULL (/mcp)
 );
 CREATE INDEX IF NOT EXISTS tool_calls_at ON tool_calls(at);
 -- Per-user lookups (the admin report's per-user columns, session gates): without it each one scanned the table (2.2 s a page).
@@ -374,6 +375,8 @@ export function openDb(dataDir: string): DB {
   if (!tc.has("grant_offered")) db.exec("ALTER TABLE tool_calls ADD COLUMN grant_offered TEXT");
   // How far back each call reads (2026-11-30, reach.ts): sizes a history window on Free. A day count, never the dates.
   if (!tc.has("reach_days")) db.exec("ALTER TABLE tool_calls ADD COLUMN reach_days INTEGER");
+  // Which listing a call came through (2026-12-10): both ChatGPT listings register as "ChatGPT", so the name can't tell them apart.
+  if (!tc.has("entry")) db.exec("ALTER TABLE tool_calls ADD COLUMN entry TEXT");
   // What a call's result raised (tools.ts flagsOf, 0.44.1), comma-joined: account_overview's attention keys, preview:<account>,
   // wording_review, lsa_data / lsa_empty. For the admin's Checks and Previews cards; never the values.
   if (!tc.has("flags")) db.exec("ALTER TABLE tool_calls ADD COLUMN flags TEXT");

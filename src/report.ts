@@ -20,8 +20,15 @@ import { ACCOUNT_WINDOW_DAYS, AGENCY_PRICE_LABEL, AGENCY75_PRICE_LABEL, SERVICE_
 
 /** SQL: the client `cl` (a clients row) is ChatGPT's, by its redirect URIs. */
 const CHATGPT_CLIENT = "EXISTS (SELECT 1 FROM json_each(cl.info, '$.redirect_uris') WHERE value LIKE 'https://chatgpt.com/%')";
-/** SQL: the AI app a tool call `c` came from, by its client's registered name. */
-const client = "coalesce(json_extract(cl.info, '$.client_name'), c.client_id, 'unknown')";
+/** SQL: an app's registered name, `cl` its clients row and `id` the client id column to fall back on. */
+const appName = (id: string) => `coalesce(json_extract(cl.info, '$.client_name'), ${id}, 'unknown')`;
+/**
+ * Added to an app's name for the Google Analytics listing (server.ts ENTRIES, /analytics/mcp). Both ChatGPT listings register
+ * as "ChatGPT", so without it the GA listing's users and calls read as the Ads listing's.
+ */
+export const ANALYTICS_LISTING = " · Google Analytics";
+/** SQL: the AI app a tool call `c` came from: its client's registered name, plus the listing it came through (tool_calls.entry). */
+const client = `${appName("c.client_id")} || CASE WHEN c.entry = 'analytics' THEN '${ANALYTICS_LISTING}' ELSE '' END`;
 
 /**
  * A paying customer: a paid plan with a live Stripe subscription. Complimentary plans (PRO_EMAILS, grandfathered Plus with no
@@ -64,25 +71,27 @@ export function windowStart(days: number, t = now()): number {
 /**
  * The AI app a user connected from (alias `u`): their first tool call's client, else the client on a live token (they
  * connected but haven't called a tool), else the client they signed up through (users.signup_client_id, since 2026-10-23:
- * an app that dropped the sign-in before taking its token). Earlier users with none of these read NULL.
+ * an app that dropped the sign-in before taking its token). Earlier users with none of these read NULL. A user who signed up
+ * through the Google Analytics listing (users.signup_entry) gets ANALYTICS_LISTING on the name.
  */
 const cameFrom = `coalesce(
   (SELECT json_extract(cl.info, '$.client_name') FROM tool_calls c JOIN clients cl ON cl.client_id = c.client_id
     WHERE c.user_id = u.id ORDER BY c.at LIMIT 1),
   (SELECT json_extract(cl.info, '$.client_name') FROM tokens t JOIN clients cl ON cl.client_id = t.client_id
     WHERE t.user_id = u.id LIMIT 1),
-  (SELECT json_extract(cl.info, '$.client_name') FROM clients cl WHERE cl.client_id = u.signup_client_id))`;
+  (SELECT json_extract(cl.info, '$.client_name') FROM clients cl WHERE cl.client_id = u.signup_client_id))
+  || CASE WHEN u.signup_entry = 'analytics' THEN '${ANALYTICS_LISTING}' ELSE '' END`;
 
 /**
  * Connects by app, one row per app: "Claude Code (camberstack)" is Claude Code, the parenthesis being the server name
  * the user typed into it, so its rows merge with the bare name's.
  */
-function byApp<R extends { app: string | null; connected: number; in_window: number; used_real: number; applied: number }>(rows: R[]): R[] {
+function byApp<R extends { app: string | null; connected: number; in_window: number; used_real: number; applied: number; paying: number }>(rows: R[]): R[] {
   const out = new Map<string | null, R>();
   for (const r of rows) {
     const app = r.app?.replace(/\s*\(.*\)$/, "") || null, m = out.get(app);
     if (!m) { out.set(app, { ...r, app }); continue; }
-    m.connected += r.connected; m.in_window += r.in_window; m.used_real += r.used_real; m.applied += r.applied;
+    m.connected += r.connected; m.in_window += r.in_window; m.used_real += r.used_real; m.applied += r.applied; m.paying += r.paying;
   }
   return [...out.values()].sort((a, b) => Number(a.app === null) - Number(b.app === null) || b.connected - a.connected);
 }
@@ -247,11 +256,12 @@ export function buildReport(db: DB, o: ReportOptions) {
     /** How far back users read (history.ts), sizing a history window on Free. */
     history: historyReport(q, since),
     /** Connects split by the AI app they came from (each directory listing is a channel). Real-account stages only, as in the funnel. */
-    sources: byApp(q<{ app: string | null; connected: number; in_window: number; used_real: number; applied: number }>(
+    sources: byApp(q<{ app: string | null; connected: number; in_window: number; used_real: number; applied: number; paying: number }>(
       `SELECT ${cameFrom} app, count(*) connected,
          sum(u.created_at >= ?) in_window,
          sum(EXISTS (SELECT 1 FROM tool_calls c WHERE c.user_id = u.id AND c.ok = 1 AND c.customer_id IS NOT NULL AND c.customer_id != '${DEMO_CID}')) used_real,
-         sum(EXISTS (SELECT 1 FROM proposals p WHERE p.user_id = u.id AND p.status = 'applied' AND p.customer_id != '${DEMO_CID}')) applied
+         sum(EXISTS (SELECT 1 FROM proposals p WHERE p.user_id = u.id AND p.status = 'applied' AND p.customer_id != '${DEMO_CID}')) applied,
+         sum(${PAYING}) paying
        FROM {U} u GROUP BY 1 ORDER BY app IS NULL, connected DESC`, since)),
     /** Connected users holding each Google service (as last reported by Google; NULL scopes = not seen yet). */
     permissions: Object.fromEntries(Object.entries(SCOPE_LABELS).map(([scope, label]) => [label,
@@ -488,14 +498,14 @@ export function userDetail(db: DB, id: string, since = 0) {
        WHERE c.user_id = ? AND c.at >= ? GROUP BY 1 ORDER BY calls DESC`),
     /** Each app's latest tool-list fetch and our version then (client_tools; recorded from 2026-10-15). */
     toolLists: all<{ client: string; version: string; fetched_at: number }>(
-      `SELECT ${client.replaceAll("c.client_id", "ct.client_id")} client, ct.version, ct.fetched_at
+      `SELECT ${appName("ct.client_id")} client, ct.version, ct.fetched_at
        FROM client_tools ct LEFT JOIN clients cl ON cl.client_id = ct.client_id WHERE ct.user_id = ? ORDER BY ct.fetched_at DESC`),
     /**
      * ChatGPT's published app fetches the tool list once, under the account that publishes or refreshes it, and serves
      * that copy to every user, so its users never get a toolLists row (2026-10-23: 1 row across 23 users). For each
      * ChatGPT client this user has, the newest fetch on that client by anyone stands in.
      */
-    appToolLists: db.prepare(`SELECT ${client.replaceAll("c.client_id", "ct.client_id")} client, ct.version, ct.fetched_at
+    appToolLists: db.prepare(`SELECT ${appName("ct.client_id")} client, ct.version, ct.fetched_at
        FROM client_tools ct JOIN clients cl ON cl.client_id = ct.client_id
        WHERE ct.client_id IN (SELECT client_id FROM tool_calls WHERE user_id = ? UNION SELECT client_id FROM tokens WHERE user_id = ?)
          AND ${CHATGPT_CLIENT}

@@ -132,8 +132,8 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
   const accountDeps: SessionDeps = { ...deps, billingLink: overrides.billingLink ?? ((kind, userId) => billing.link(kind, userId, "account")) };
   const mcpUrl = new URL(`${cfg.baseUrl}/mcp`);
   const entryUrl = (e: Entry) => new URL(`${cfg.baseUrl}${ENTRIES[e].path}`);
-  const logCall = db.prepare(`INSERT INTO tool_calls (at, user_id, client_id, tool, customer_id, ok, error, ms, bytes, query_shape, service, grant_offered, flags, reach_days)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const logCall = db.prepare(`INSERT INTO tool_calls (at, user_id, client_id, tool, customer_id, ok, error, ms, bytes, query_shape, service, grant_offered, flags, reach_days, entry)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
 
 
   app.use((req, res, next) => {
@@ -295,7 +295,7 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
     let session: UserSession | undefined;
     const email = (db.prepare("SELECT email FROM users WHERE id = ?").get(userId) as { email: string } | undefined)?.email.toLowerCase();
     return buildServer(() => (session ??= UserSession.load(deps, userId, { chatgpt })), (c) => {
-      logCall.run(now(), userId, clientId, c.tool, c.customerId, c.ok ? 1 : 0, c.error, c.ms, c.bytes, c.queryShape ?? null, c.service ?? null, c.grantOffered ?? null, c.flags ?? null, c.reachDays ?? null);
+      logCall.run(now(), userId, clientId, c.tool, c.customerId, c.ok ? 1 : 0, c.error, c.ms, c.bytes, c.queryShape ?? null, c.service ?? null, c.grantOffered ?? null, c.flags ?? null, c.reachDays ?? null, entry === "ads" ? null : entry);
     }, [], { chatgpt, pagespeed, entry,
       feedback: async (kind, message) => {
         if (!email) throw new Error("Feedback needs a connected account.");

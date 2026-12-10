@@ -414,3 +414,23 @@ describe("checks and previews (0.44.1)", () => {
     expect(r.recent.find((c) => c.flags?.startsWith("preview:"))?.customer_id).toBeNull();
   });
 });
+
+describe("Google Analytics listing", () => {
+  it("splits the GA listing's signups and calls from the Ads listing's, though both register as ChatGPT", () => {
+    const db = openDb(":memory:");
+    const client = db.prepare("INSERT INTO clients (client_id, info, created_at) VALUES (?, ?, 0)");
+    client.run("gpt-ads", JSON.stringify({ client_name: "ChatGPT", redirect_uris: ["https://chatgpt.com/connector/oauth/a"] }));
+    client.run("gpt-ga", JSON.stringify({ client_name: "ChatGPT", redirect_uris: ["https://chatgpt.com/connector/oauth/b"] }));
+    const user = db.prepare("INSERT INTO users (id, google_sub, email, plan, stripe_sub, created_at, signup_client_id, signup_entry) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
+    user.run("ads", "g1", "ads@example.com", "free", null, now() - 3600, "gpt-ads", null);
+    user.run("ga", "g2", "ga@example.com", "plus", "sub_live", now() - 3600, "gpt-ga", "analytics");
+    const call = db.prepare("INSERT INTO tool_calls (at, user_id, client_id, tool, ok, ms, bytes, entry) VALUES (?, ?, ?, 'analytics_report', 1, 5, 10, ?)");
+    call.run(now() - 60, "ads", "gpt-ads", null);
+    call.run(now() - 60, "ga", "gpt-ga", "analytics");
+    const r = buildReport(db, { days: 7, exclude: [] });
+    expect(r.sources.map((s) => [s.app, s.connected, s.paying])).toEqual([["ChatGPT", 1, 0], ["ChatGPT · Google Analytics", 1, 1]]);
+    expect(r.clients.map((c) => c.client).sort()).toEqual(["ChatGPT", "ChatGPT · Google Analytics"]);
+    expect(r.users.find((u) => u.id === "ga")!.client).toBe("ChatGPT · Google Analytics");
+    expect(userDetail(db, "ga")!.user.came_from).toBe("ChatGPT · Google Analytics");
+  });
+});

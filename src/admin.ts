@@ -660,6 +660,9 @@ ${stat("Cancelled", bad(r.cancelled.n), `${num(r.cancelled.in_window)} ${lastW(v
 ${card("Paying", table(["user", "plan", "renews", "signed up", "last seen", ["calls", "r"]], pros.map((u) => [userLink(v, u.id, u.email), planBadge(u.plan, u.paying),
     renews(u.sub_period_end, Boolean(u.sub_cancel_at_end)), when(u.created_at), when(u.last_seen_at), num(u.calls)]), "No paying users yet."),
     "<small>renewal as of the last hourly Stripe check</small>")}
+${card("By app", table(["app", ["users", "r"], [`new · ${lastW(v.days)}`, "r"], ["used own data", "r"], ["applied", "r"], ["paying", "r"]],
+    r.sources.map((s) => [esc(s.app ?? "unknown"), num(s.connected), num(s.in_window), num(s.used_real), num(s.applied), num(s.paying)])),
+    "<small>the app each user signed up through; each ChatGPT listing is its own row</small>")}
 ${card("Why they cancelled", table(["user", "reason", "note", "answered"], r.cancelReasons.map((c) => [userLink(v, c.id, c.email),
     esc(CANCEL_REASONS[c.reason as CancelReason] ?? c.reason), `<span class="note">${c.note ? esc(c.note) : `<span class="dim">—</span>`}</span>`, when(c.at)]), "No answers yet.", "stack")
     .replaceAll('<td><span class="note">', '<td class="wrap"><span class="note">'),
