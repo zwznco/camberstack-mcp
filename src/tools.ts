@@ -22,7 +22,7 @@ import { adsReport, campaignDetails, conversionTracking, keywordsReport, searchT
 import { nextStep } from "./unreadable.js";
 
 const SERVER_NAME = "camberstack";
-export const SERVER_VERSION = "0.57.8";
+export const SERVER_VERSION = "0.58.0";
 
 const INSTRUCTIONS = `Camberstack connects the user's Google Ads account.
 Start with list_accounts. With several accounts (an agency's clients, or several brands), accounts_health checks every one at once for what needs attention, without using any of the plan's accounts. Answer the user's questions with account_overview, campaign_details, conversion_tracking, search_terms_report, ads_report and keywords_report; performance_trend (Plus and above) for what changed lately and why; run_gaql (read-only) for anything they don't cover. To change something: propose_changes → show the user the summary and ask for approval → apply_changes.
@@ -732,10 +732,10 @@ export function buildServer(session: () => UserSession, log: (c: ToolCall) => vo
 
   tool("merchant_product_issues", {
     title: "Merchant Center product issues",
-    description: "Why products aren't showing on Google (Shopping ads and free listings): the account's own issues, how many products are eligible, "
-      + "limited, pending or disapproved, and every product issue (such as a price mismatch or a missing GTIN) with how many products it affects, "
-      + "worst first, and a few example products. With offer_id, that one product's issues in full. Use it when Shopping or Performance Max "
-      + "spend or clicks drop, or products are missing. Changes nothing.",
+    description: "Why products aren't showing on Google (Shopping ads, free listings): account issues, how many products are eligible, "
+      + "limited, pending or disapproved, and every product issue (price mismatch, missing GTIN…) with how many products it affects, "
+      + "worst first, a few examples. With offer_id, one product's issues in full and its product_data (link, description, sale_price…). "
+      + "Use it when Shopping or Performance Max clicks drop or products go missing. Changes nothing.",
     inputSchema: {
       account_id: merchantId,
       offer_id: z.string().min(1).max(150).regex(/^[^'\\]+$/, "no quotes or backslashes").optional()

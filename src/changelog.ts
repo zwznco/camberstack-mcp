@@ -6,6 +6,7 @@
 export interface Release { version: string; date: string; summary: string; items?: string[] }
 
 export const CHANGELOG: Release[] = [
+  { version: "0.58.0", date: "2026-12-10", summary: "Your AI can now read a Merchant Center product's own data: ask about one product and merchant_product_issues returns its link, description, price, sale price, images and the rest as Google holds them, alongside its issues. No Merchant Center report has these, so asking a report for them now says where they are." },
   { version: "0.57.8", date: "2026-12-10", summary: "When Google Analytics refuses a property your Google login can't read, your AI now hears which properties it can read, or that its role there is too low, and how access is granted, instead of a bare \"no permission\"." },
   { version: "0.57.7", date: "2026-12-10", summary: "Looking at an account's change history no longer counts as using that account, so it can no longer change which account your plan covers." },
   { version: "0.57.6", date: "2026-12-10", summary: "On a manager account, run_gaql now reads the manager's own details: its client accounts of every status and who has access. A login that holds only manager accounts used to be refused with no way forward." },

@@ -78,7 +78,16 @@ describe("merchantReport with the field list", () => {
     await expect(merchantReport(failing(auth), "5", "SELECT title FROM best_sellers_product_cluster_view", 10, findings)).rejects.toThrow(/^Merchant API 403: no access$/);
     const bad = () => new MerchantApiError("Merchant API 400: something else", 400);
     await expect(merchantReport(failing(bad()), "5", "SELECT product_view.id, price FROM product_view", 10, findings)).rejects.toThrow(/^Merchant API 400: something else$/);
-    await expect(merchantReport(failing(bad()), "5", "SELECT mpn FROM product_view", 10, async () => { throw new Error("down"); })).rejects.toThrow(/^Merchant API 400: something else$/);
+    await expect(merchantReport(failing(bad()), "5", "SELECT price_micros FROM product_view", 10, async () => { throw new Error("down"); })).rejects.toThrow(/^Merchant API 400: something else$/);
+  });
+  it("says where a product's own data is when product_view is asked for it, even without the field list (seen live: link, sale_price)", async () => {
+    const err = () => new MerchantApiError("Merchant API 400: [query] Error in query: invalid field name 'link' in SELECT clause", 400);
+    await expect(merchantReport(failing(err()), "5", "SELECT id, offer_id, title, link, sale_price FROM product_view WHERE offer_id = 'a'", 10, findings))
+      .rejects.toThrow(/aren't fields of product_view[\s\S]*\nlink, sale_price are the product's own data, not in any report: merchant_product_issues with offer_id/);
+    await expect(merchantReport(failing(err()), "5", "SELECT id, product_view.description FROM product_view", 10, async () => { throw new Error("down"); }))
+      .rejects.toThrow(/\ndescription is the product's own data/);
+    await expect(merchantReport(failing(err()), "5", "SELECT offer_id, link FROM product_performance_view WHERE date DURING LAST_7_DAYS", 10, async () => []))
+      .rejects.toThrow(/^Merchant API 400: [^\n]*$/);
   });
   it("checks a query Google ran without showing findings (a finding there is a checker bug), never on the demo account", async () => {
     const seen: string[] = [];

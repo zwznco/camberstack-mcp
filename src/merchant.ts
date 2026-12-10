@@ -335,6 +335,38 @@ export async function offerIdIgnoringCase(m: Merchant, accountId: string, offer:
   return hits.size === 1 ? [...hits][0] : undefined;
 }
 
+/**
+ * One product's own data as Google holds it after feed rules and overrides (link, description, sale price, images, …):
+ * the Products API's productAttributes, one entry per feed label and language. product_view, which merchant_report reads,
+ * has none of these. A failed read leaves the issues standing and says why.
+ */
+async function productData(m: Merchant, accountId: string, offerId: string) {
+  try {
+    const keys = await m.productKeys(accountId, offerId);
+    const product_data = await Promise.all(keys.map(async (k) => ({ feed_label: k.feedLabel, language: k.contentLanguage,
+      ...(await m.product(accountId, k)).attributes })));
+    return { product_data };
+  } catch (e) {
+    if (e instanceof NotGrantedError) throw e;
+    return { product_data_error: `Couldn't read this product's data: ${(e as Error).message}` };
+  }
+}
+
+/** Product attributes AIs ask product_view for (seen live), which only the product's own data has. */
+const PRODUCT_DATA_ONLY = new Set(["link", "mobile_link", "sale_price", "sale_price_effective_date", "description", "image_link",
+  "additional_image_link", "additional_image_links", "mpn", "google_product_category", "color", "size", "material", "pattern",
+  "gender", "age_group", "shipping", "shipping_weight", "custom_label_0", "custom_label_1", "custom_label_2", "custom_label_3", "custom_label_4"]);
+
+/** When a product_view query asks for the product's own data: where that data is. */
+export function productDataPointer(query: string): string {
+  const m = /^\s*SELECT\s+(.+?)\s+FROM\s+product_view\b/is.exec(query);
+  if (!m) return "";
+  const asked = m[1]!.split(",").map((f) => f.trim().toLowerCase().replace(/^product_view\./, "")).filter((f) => PRODUCT_DATA_ONLY.has(f));
+  return asked.length
+    ? `\n${asked.join(", ")} ${asked.length > 1 ? "are" : "is"} the product's own data, not in any report: merchant_product_issues with offer_id returns it (product_data), one product per call.`
+    : "";
+}
+
 const SEVERITY_ORDER = ["DISAPPROVED", "DEMOTED", "PENDING"];
 const rank = (s: string) => { const i = SEVERITY_ORDER.indexOf(s); return i < 0 ? SEVERITY_ORDER.length : i; };
 
@@ -355,7 +387,8 @@ export async function productIssues(m: Merchant, accountId: string, o: { offer_i
     ...(i.documentationUri ? { documentation: i.documentationUri } : {}) }));
   if (o.offer_id) {
     if (!products.rows.length) throw new Error(`No product with offer_id ${o.offer_id} in account ${accountId}. offer_id is the merchant's own product ID, as in the feed.`);
-    return { account_id: accountId, ...demoNote(accountId), account_issues, products: products.rows };
+    const product_data = await productData(m, accountId, String((products.rows[0] as { offerId?: unknown }).offerId ?? o.offer_id));
+    return { account_id: accountId, ...demoNote(accountId), account_issues, products: products.rows, ...product_data };
   }
   const status_counts: Record<string, number> = {};
   type IssueGroup = { code: string; attribute?: string; severity: string; resolution?: string; products: number; examples: { offer_id: string; title: string }[] };
@@ -404,6 +437,7 @@ export async function merchantReport(m: Merchant, accountId: string, query: stri
     if (e instanceof MerchantApiError && e.status === 400) {
       const f = await findings(query).catch(() => []);
       if (f.length) e.message += `\nGoogle's Merchant field list: ${f.join(" ")}`;
+      e.message += productDataPointer(query);
     }
     throw e;
   }

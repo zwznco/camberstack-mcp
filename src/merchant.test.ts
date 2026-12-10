@@ -116,6 +116,8 @@ describe("Merchant Center tools on the demo account", () => {
     const r = await productIssues(demo, DEMO_MERCHANT, { offer_id: "NW-GD-34", examples: 5 });
     expect(r.products).toEqual([{ id: "online~en~US~NW-GD-34", offerId: "NW-GD-34", title: expect.any(String), aggregatedReportingContextStatus: "ELIGIBLE_LIMITED",
       itemIssues: [{ type: { code: "missing_gtin", canonicalAttribute: "gtin" }, severity: { aggregatedSeverity: "DEMOTED" }, resolution: "MERCHANT_ACTION" }] }]);
+    expect(r.product_data).toEqual([expect.objectContaining({ feed_label: "US", language: "en", title: expect.any(String),
+      link: "https://northwind-plumbing.example/p/nw-gd-34", price: expect.objectContaining({ currencyCode: "USD" }) })]);
     await expect(productIssues(demo, DEMO_MERCHANT, { offer_id: "nope", examples: 5 })).rejects.toThrow(/No product with offer_id nope/);
     // Google Ads lowercases item IDs; the feed's own case is found anyway.
     const lower = await productIssues(demo, DEMO_MERCHANT, { offer_id: "nw-sp-12", examples: 5 }) as any;
@@ -136,6 +138,14 @@ describe("Merchant Center tools on the demo account", () => {
   it("refuses what isn't a read, and performance queries without dates", async () => {
     await expect(merchantReport(demo, DEMO_MERCHANT, "DELETE FROM product_view", 10)).rejects.toThrow(/Only SELECT/);
     await expect(merchantReport(demo, DEMO_MERCHANT, "SELECT clicks FROM product_performance_view", 10)).rejects.toThrow(/date range/);
+  });
+
+  it("keeps a product's issues when its data can't be read, and says why", async () => {
+    const m: Merchant = { ...demo, accountIssues: async () => [], search: (id, q, n) => demo.search(id, q, n), productKeys: (id, o) => demo.productKeys(id, o),
+      product: async () => { throw new Error("Merchant API 404: product not found."); } } as Merchant;
+    const r = await productIssues(m, DEMO_MERCHANT, { offer_id: "NW-GD-34", examples: 5 }) as any;
+    expect(r.products).toHaveLength(1);
+    expect(r.product_data_error).toMatch(/Couldn't read this product's data: Merchant API 404/);
   });
 
   it("offers the demo account when the login has none", async () => {
