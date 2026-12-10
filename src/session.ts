@@ -252,6 +252,8 @@ const siteNote = (site: string) => (site === DEMO_SITE ? { note: DEMO_SITE_NOTE 
 /** Search terms and queries compared case- and spacing-insensitively. */
 const norm = (q: string) => q.toLowerCase().trim().replace(/\s+/g, " ");
 
+/** GAQL resources that describe a manager account itself, so run_gaql reads them on a manager (account(), runQuery). */
+const MANAGER_RESOURCES = new Set(["customer_client", "customer_client_link", "customer_manager_link", "customer_user_access", "customer_user_access_invitation"]);
 const DEMO_ACCOUNT: Account = { customerId: DEMO_CID, name: DEMO_NAME, currency: "USD", manager: false, loginCustomerId: null };
 /** Customer ids arrive with or without dashes; stored and compared without. */
 const bareCid = (customerId: string) => customerId.replace(/-/g, "");
@@ -975,7 +977,7 @@ export class UserSession {
     return list.map((a) => (spent.has(a.customerId) ? { ...a, spentLast30Days: spent.get(a.customerId) } : a));
   }
 
-  async account(customerId: string): Promise<Account> {
+  async account(customerId: string, o: { manager?: boolean } = {}): Promise<Account> {
     const cid = bareCid(customerId);
     if (cid === DEMO_CID) return DEMO_ACCOUNT;  // anyone can try the demo by its id
     const a = (await this.accounts()).find((x) => x.customerId === cid)
@@ -1025,14 +1027,17 @@ export class UserSession {
     // A bare "pick a client" left a Codex model nowhere to go: it dropped keyword_ideas rather than guess an id
     // (39e41733, 2026-11-18). Name them, as the not-found cases above do. accounts() records each client's root manager,
     // so clients of a sub-manager fall back to every client this login can open.
-    if (a.manager) {
+    if (a.manager && !o.manager) {
       const all = (await this.accounts()).filter((x) => !x.manager && !isDemo(x.customerId));
       const under = all.filter((x) => x.loginCustomerId === cid);
       const pick = (under.length ? under : all).slice(0, 10);
       const names = pick.map((x) => `${x.name} (${x.customerId})`).join(", ");
       throw new Error(`${a.name} (${cid}) is a manager account, which holds no campaigns or keyword data of its own; call this again with a client account. `
         + (pick.length ? `${under.length ? "Clients under it" : "Client accounts this login can open"}: ${names}${(under.length || all.length) > pick.length ? ", …" : ""}. `
-          + "Ask the user which one if it isn't clear from the conversation." : "This login can't open any client account under it."));
+          + "Ask the user which one if it isn't clear from the conversation."
+          // A login holding only managers had nowhere to go (#80583, #82387, 2026-12-10): say how to see why.
+          : "This login can't open any enabled client account under it. To see its clients of every status (a cancelled or "
+            + `suspended client doesn't open), and who has access, run_gaql on ${cid} FROM customer_client or customer_user_access works.`));
     }
     // The account they actually work on sets their time zone (lifecycle emails go out in their morning).
     if (a.timeZone) this.deps.db.prepare("UPDATE users SET time_zone = ? WHERE id = ? AND time_zone IS NOT ?").run(a.timeZone, this.user.id, a.timeZone);
@@ -1190,7 +1195,10 @@ export class UserSession {
     if (!/^\s*select\b/i.test(query)) throw new Error(`Only SELECT (read-only GAQL) queries are allowed. Use ${this.tool("propose_changes")} to change anything.`);
     const lookup = fieldQuery(query);
     if (lookup !== null) return this.fieldLookup(lookup);
-    const a = await this.account(customerId);
+    // A manager holds no campaigns, so the account check refuses it, but these resources are a manager's own: its clients,
+    // links and who has access. Refusing them left logins holding only managers with no answer (#80583, #82387, 2026-12-10).
+    const from = /\bFROM\s+([a-z_]+)/i.exec(query.replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"/g, "''"))?.[1]?.toLowerCase();
+    const a = await this.account(customerId, { manager: !!from && MANAGER_RESOURCES.has(from) });
     const { query: current, renamed } = renameFields(query);
     const { query: expanded, rewrote } = expandDuring(current);
     // Every query gets a LIMIT (security review, 2026-11-13): without one a wide read (geo_target_constant is ~200k rows) was

@@ -868,10 +868,44 @@ describe("OAuth + MCP end to end", () => {
       const sub = await call(token, "keyword_ideas", { customer_id: "9990002222", keywords: ["shoes"] });
       expect(sub.isError).toBe(true);
       expect(sub.text).toContain("Client accounts this login can open: Beta (2223334444)");
+      // A manager's own resources (its clients, who has access) run on the manager itself (#80583, #82387).
+      const clients = await call(token, "run_gaql", { customer_id: "9990001111", query: "SELECT customer_client.id, customer_client.descriptive_name, customer_client.status FROM customer_client" });
+      expect(clients.isError).toBeFalsy();
+      expect(clients.text).toContain("Agency East");
+      // A FROM inside a quoted value doesn't count: this is still a campaign query on a manager.
+      const quoted = await call(token, "run_gaql", { customer_id: "9990001111", query: "SELECT campaign.name FROM campaign WHERE campaign.name = 'x FROM customer_client'" });
+      expect(quoted.text).toContain("is a manager account");
     } finally {
       ads.listAccessibleCustomers = realList;
       ads.search = realSearch;
+      // Calls that ran on the manager would read as a used account once it's gone from the list.
+      db.prepare("DELETE FROM tool_calls WHERE customer_id = '9990001111'").run();
       await call(token, "list_accounts");  // back to the usual one account for the tests after
+    }
+  });
+
+  it("tells a login holding only a manager with no enabled client how to see why", async () => {
+    const realList = ads.listAccessibleCustomers.bind(ads), realSearch = ads.search.bind(ads);
+    ads.listAccessibleCustomers = async () => ["9990001111"];
+    ads.search = async (cid: string, q: string) => {
+      if (!q.includes("FROM customer_client")) return realSearch(cid, q);
+      const rows = [{ id: "9990001111", descriptiveName: "Lone Agency", manager: true, level: 0, status: "ENABLED" },
+        { id: "2223334444", descriptiveName: "Old client", manager: false, level: 1, status: "CANCELED" }];
+      return rows.filter((c) => !q.includes("status = 'ENABLED'") || c.status === "ENABLED").map((c) => ({ customerClient: { ...c, currencyCode: "USD" } }));
+    };
+    try {
+      await call(token, "list_accounts");
+      const refused = await call(token, "run_gaql", { customer_id: "9990001111", query: "SELECT campaign.name FROM campaign" });
+      expect(refused.text).toContain("can't open any enabled client account under it");
+      expect(refused.text).toContain("FROM customer_client or customer_user_access works");
+      const all = await call(token, "run_gaql", { customer_id: "9990001111", query: "SELECT customer_client.descriptive_name, customer_client.status FROM customer_client" });
+      expect(all.isError).toBeFalsy();
+      expect(all.text).toContain("CANCELED");
+    } finally {
+      ads.listAccessibleCustomers = realList;
+      ads.search = realSearch;
+      db.prepare("DELETE FROM tool_calls WHERE customer_id = '9990001111'").run();
+      await call(token, "list_accounts");
     }
   });
 
