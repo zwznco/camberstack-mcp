@@ -134,6 +134,7 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
   const entryUrl = (e: Entry) => new URL(`${cfg.baseUrl}${ENTRIES[e].path}`);
   const logCall = db.prepare(`INSERT INTO tool_calls (at, user_id, client_id, tool, customer_id, ok, error, ms, bytes, query_shape, service, grant_offered, flags, reach_days, entry)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const markAnalyticsSignup = db.prepare("UPDATE users SET signup_entry = 'analytics' WHERE id = ? AND signup_entry IS NULL AND signup_client_id = ?");
 
 
   app.use((req, res, next) => {
@@ -294,6 +295,9 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
     const chatgpt = isChatGpt(clientId);
     let session: UserSession | undefined;
     const email = (db.prepare("SELECT email FROM users WHERE id = ?").get(userId) as { email: string } | undefined)?.email.toLowerCase();
+    // A user who signed up through the client now calling /analytics/mcp came from that listing: ChatGPT sends no
+    // `resource`, so provider.ts can't always tell at sign-in (it can once the client has made a call here).
+    if (entry === "analytics" && userId && clientId) markAnalyticsSignup.run(userId, clientId);
     return buildServer(() => (session ??= UserSession.load(deps, userId, { chatgpt })), (c) => {
       logCall.run(now(), userId, clientId, c.tool, c.customerId, c.ok ? 1 : 0, c.error, c.ms, c.bytes, c.queryShape ?? null, c.service ?? null, c.grantOffered ?? null, c.flags ?? null, c.reachDays ?? null, entry === "ads" ? null : entry);
     }, [], { chatgpt, pagespeed, entry,

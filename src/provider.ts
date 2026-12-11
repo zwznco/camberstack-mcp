@@ -210,6 +210,11 @@ export class CamberstackProvider implements OAuthServerProvider {
       return { user: { ...existing, email, enc_refresh: enc ?? existing.enc_refresh }, created: false };
     }
     if (!enc) throw new Error("Google did not return a refresh token; remove Camberstack at myaccount.google.com/permissions and connect again.");
+    // ChatGPT never sends `resource` (none of its sign-ins did, 2026-12-08 → 12-10), but each listing has its own OAuth
+    // client, so a client already seen on /analytics/mcp names the entry. server.ts tags the rest on their first call there.
+    if (!entry && clientId && this.db.prepare("SELECT 1 FROM tool_calls WHERE client_id = ? AND entry = 'analytics' LIMIT 1").get(clientId)) {
+      entry = "analytics";
+    }
     const id = randomUUID();
     this.db.prepare("INSERT INTO users (id, google_sub, email, enc_refresh, google_scopes, created_at, last_seen_at, signup_client_id, signup_entry) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
       .run(id, sub, email, enc, scope ?? null, now(), now(), clientId ?? null, entry);

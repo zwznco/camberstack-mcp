@@ -496,16 +496,18 @@ beforeAll(async () => {
 });
 afterAll(() => { server?.close(); });
 
+let lastClientId = "";
 /** `ip`: a forwarded client address for /register, whose rate limit is per IP, so a test can connect without spending the shared budget. */
-async function connect(cookie?: string, state = "xyz", ip?: string, resource?: string): Promise<string> {
+async function connect(cookie?: string, state = "xyz", ip?: string, resource?: string, reuseClientId?: string): Promise<string> {
   const redirect = "http://localhost:9999/callback";
-  const reg = await fetch(`${base}/register`, {
+  const reg = reuseClientId ? new Response(JSON.stringify({ client_id: reuseClientId }), { status: 201 }) : await fetch(`${base}/register`, {
     method: "POST", headers: { "Content-Type": "application/json", ...(ip ? { "X-Forwarded-For": ip } : {}) },
     body: JSON.stringify({ redirect_uris: [redirect], client_name: "Test AI", token_endpoint_auth_method: "none",
       grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] }),
   });
   expect(reg.status).toBe(201);
   const client = await reg.json();
+  lastClientId = client.client_id;
 
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
@@ -3442,6 +3444,19 @@ describe("OAuth + MCP end to end", () => {
       await rpc("/analytics/mcp", "tools/call", { name: "list_accounts", arguments: {} });
       await rpc("/mcp", "tools/call", { name: "list_accounts", arguments: {} });
       expect(db.prepare("SELECT entry FROM tool_calls WHERE user_id = ? AND tool = 'list_accounts' ORDER BY id").all(uid)).toEqual([{ entry: "analytics" }, { entry: null }]);
+      // ChatGPT sends no `resource`: a user who signed in through a client without naming the URL is tagged on their
+      // first call to /analytics/mcp, and later signups through a client already seen there are tagged at sign-in.
+      googleUser.sub = "google-sub-ga-nores"; googleUser.email = "ga-nores@example.com";
+      const t2 = await connect(undefined, "ga2", "10.9.9.11");
+      const gaClient = lastClientId;
+      const e2 = () => db.prepare("SELECT signup_entry e FROM users WHERE google_sub = 'google-sub-ga-nores'").get();
+      expect(e2()).toEqual({ e: null });
+      await fetch(`${base}/analytics/mcp`, { method: "POST", headers: { Authorization: `Bearer ${t2}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method: "tools/call", params: { name: "list_accounts", arguments: {} } }) });
+      expect(e2()).toEqual({ e: "analytics" });
+      googleUser.sub = "google-sub-ga-nores2"; googleUser.email = "ga-nores2@example.com";
+      await connect(undefined, "ga3", undefined, undefined, gaClient);
+      expect(db.prepare("SELECT signup_entry e FROM users WHERE google_sub = 'google-sub-ga-nores2'").get()).toEqual({ e: "analytics" });
       // A connection made through /mcp records no entry.
       googleUser.sub = "google-sub-ads-listing"; googleUser.email = "ads@example.com";
       await connect(undefined, "ads", "10.9.9.10");
