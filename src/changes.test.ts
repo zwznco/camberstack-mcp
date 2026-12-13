@@ -187,6 +187,27 @@ describe("schedules, devices, assets, AI Max, conversion settings", () => {
     expect(r.inverse).toEqual({ type: "set_ad_schedule", campaign_id: "10", schedule: [{ day: "MONDAY", start_hour: 9, end_hour: 17, bid_percent: 20 }] });
   });
 
+  it("set_ad_schedule keeps quarter-hour times, so undo puts them back exactly", async () => {
+    const ads = { async search(_c: string, q: string): Promise<any[]> {
+      return q.includes("FROM campaign_criterion") ? [{ campaignCriterion: { resourceName: "customers/1/campaignCriteria/10~5",
+        adSchedule: { dayOfWeek: "MONDAY", startHour: 8, startMinute: "THIRTY", endHour: 17, endMinute: "FORTY_FIVE" } } }] : [{ campaign: { name: "Search" } }];
+    } };
+    const r = await resolveChange(ads, "1", null, { type: "set_ad_schedule", campaign_id: "10", schedule: [{ day: "TUESDAY", start_hour: 9, start_minute: 15, end_hour: 18 }] });
+    expect(r.operations[1]).toEqual({ create: { campaign: "customers/1/campaigns/10",
+      adSchedule: { dayOfWeek: "TUESDAY", startHour: 9, startMinute: "FIFTEEN", endHour: 18, endMinute: "ZERO" } } });
+    expect(r.describe).toContain("TUE 9:15-18:00");
+    expect(r.inverse).toEqual({ type: "set_ad_schedule", campaign_id: "10", schedule: [{ day: "MONDAY", start_hour: 8, start_minute: 30, end_hour: 17, end_minute: 45 }] });
+    const now = { async search(_c: string, q: string): Promise<any[]> {
+      return q.includes("FROM campaign_criterion") ? [{ campaignCriterion: { resourceName: "customers/1/campaignCriteria/10~6",
+        adSchedule: { dayOfWeek: "TUESDAY", startHour: 9, startMinute: "FIFTEEN", endHour: 18, endMinute: "ZERO" } } }] : [{ campaign: { name: "Search" } }];
+    } };
+    const back = await resolveChange(now, "1", null, r.inverse as any);
+    expect(back.operations[1]).toEqual({ create: { campaign: "customers/1/campaigns/10",
+      adSchedule: { dayOfWeek: "MONDAY", startHour: 8, startMinute: "THIRTY", endHour: 17, endMinute: "FORTY_FIVE" } } });
+    await expect(resolveChange(ads, "1", null, { type: "set_ad_schedule", campaign_id: "10", schedule: [{ day: "MONDAY", start_hour: 9, end_hour: 24, end_minute: 15 }] }))
+      .rejects.toThrow("end_minute 0");
+  });
+
   it("set_device_bid warns when smart bidding would ignore it", async () => {
     const ads = { async search(_c: string, q: string): Promise<any[]> {
       return q.includes("FROM campaign_criterion") ? [{ campaignCriterion: { resourceName: "customers/1/campaignCriteria/10~30001", device: { type: "MOBILE" } } }]

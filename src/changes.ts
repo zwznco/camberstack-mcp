@@ -114,6 +114,7 @@ const negativeSpec = z.object({ text: keywordText("The search words to block, wi
 const SNIPPET_HEADERS = ["Amenities", "Brands", "Courses", "Degree programs", "Destinations", "Featured hotels", "Insurance coverage", "Models", "Neighborhoods", "Service catalog", "Shows", "Styles", "Types"] as const;
 const scheduleSpec = z.object({ day: z.enum(["MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"]),
   start_hour: z.number().int().min(0).max(23), end_hour: z.number().int().min(1).max(24),
+  start_minute: z.number().int().multipleOf(15).min(0).max(45).optional(), end_minute: z.number().int().multipleOf(15).min(0).max(45).optional(),
   bid_percent: z.number().min(-90).max(900).optional().describe("Bid change in these hours, e.g. -20") });
 const sharedSetId = id.describe("Shared negative list id (shared_set.id from run_gaql WHERE shared_set.type = 'NEGATIVE_KEYWORDS')");
 
@@ -1569,22 +1570,27 @@ export async function resolveChange(
       const rows = await q(`SELECT campaign.id, campaign_criterion.resource_name, campaign_criterion.bid_modifier, campaign_criterion.ad_schedule.day_of_week,
           campaign_criterion.ad_schedule.start_hour, campaign_criterion.ad_schedule.start_minute, campaign_criterion.ad_schedule.end_hour, campaign_criterion.ad_schedule.end_minute
         FROM campaign_criterion WHERE campaign.id = ${change.campaign_id} AND campaign_criterion.type = 'AD_SCHEDULE'`);
-      for (const r of rows) {
-        const m = r.campaignCriterion.adSchedule;
-        if (m.startMinute !== "ZERO" || m.endMinute !== "ZERO") throw new Error(`This campaign's schedule has quarter-hour times, which Camberstack can't put back on undo; change it in Google Ads.`);
+      // Google stores minutes as an enum; quarter-hour times round-trip so undo puts them back exactly (prod, 2026-12-13: two
+      // undo-blocked refusals on a schedule with :15/:30/:45 times).
+      const MIN = ["ZERO", "FIFTEEN", "THIRTY", "FORTY_FIVE"] as const, toMin = (e?: string) => Math.max(0, MIN.indexOf(e as any)) * 15;
+      for (const x of change.schedule) {
+        if ((x.start_hour * 60 + (x.start_minute ?? 0)) >= (x.end_hour * 60 + (x.end_minute ?? 0))) throw new Error(`${x.day}: the end time must be after the start time.`);
+        if (x.end_hour === 24 && x.end_minute) throw new Error(`${x.day}: an end at hour 24 takes end_minute 0.`);
       }
       const before = rows.map((r) => {
-        const m = r.campaignCriterion.adSchedule, mod = r.campaignCriterion.bidModifier;
-        return { day: m.dayOfWeek, start_hour: m.startHour ?? 0, end_hour: m.endHour, ...(mod && mod !== 1 ? { bid_percent: Math.round((mod - 1) * 100) } : {}) };
+        const m = r.campaignCriterion.adSchedule, mod = r.campaignCriterion.bidModifier, sm = toMin(m.startMinute), em = toMin(m.endMinute);
+        return { day: m.dayOfWeek, start_hour: m.startHour ?? 0, ...(sm ? { start_minute: sm } : {}), end_hour: m.endHour, ...(em ? { end_minute: em } : {}),
+          ...(mod && mod !== 1 ? { bid_percent: Math.round((mod - 1) * 100) } : {}) };
       });
-      const key = (xs: typeof change.schedule) => JSON.stringify(xs.map((x) => [x.day, x.start_hour, x.end_hour, x.bid_percent ?? 0]).sort());
+      const key = (xs: typeof change.schedule) => JSON.stringify(xs.map((x) => [x.day, x.start_hour, x.start_minute ?? 0, x.end_hour, x.end_minute ?? 0, x.bid_percent ?? 0]).sort());
+      const hm = (h: number, m?: number) => `${h}:${String(m ?? 0).padStart(2, "0")}`;
       const campaign = `customers/${customerId}/campaigns/${change.campaign_id}`;
-      const list = change.schedule.map((x) => `${x.day.slice(0, 3)} ${x.start_hour}:00-${x.end_hour}:00${x.bid_percent ? ` ${x.bid_percent > 0 ? "+" : ""}${x.bid_percent}%` : ""}`).join(", ");
+      const list = change.schedule.map((x) => `${x.day.slice(0, 3)} ${hm(x.start_hour, x.start_minute)}-${hm(x.end_hour, x.end_minute)}${x.bid_percent ? ` ${x.bid_percent > 0 ? "+" : ""}${x.bid_percent}%` : ""}`).join(", ");
       if (key(before) === key(change.schedule)) return { change, service: "campaignCriteria", operations: [], describe: `Set the schedule of campaign "${c.campaign.name}" (already in place)` };
       return {
         change, service: "campaignCriteria",
         operations: [...rows.map((r) => ({ remove: r.campaignCriterion.resourceName })), ...change.schedule.map((x) => ({ create: { campaign,
-          adSchedule: { dayOfWeek: x.day, startHour: x.start_hour, startMinute: "ZERO", endHour: x.end_hour, endMinute: "ZERO" },
+          adSchedule: { dayOfWeek: x.day, startHour: x.start_hour, startMinute: MIN[(x.start_minute ?? 0) / 15], endHour: x.end_hour, endMinute: MIN[(x.end_minute ?? 0) / 15] },
           ...(x.bid_percent ? { bidModifier: 1 + x.bid_percent / 100 } : {}) } }))],
         describe: change.schedule.length
           ? `Run campaign "${c.campaign.name}" only ${list} (account time zone) ⚠ every hour left out stops showing ads`
