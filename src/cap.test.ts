@@ -43,12 +43,13 @@ describe("capCounted", () => {
     expect(capCounted(db, "u", null)).toHaveLength(2);
   });
 
-  it("counts from when a paid plan ended: approvals made while paid don't count on Free", () => {
+  it("counts changes applied on a paid plan once it drops to Free, within the 30 days", () => {
     const { db, add } = setup();
     add("paid1", now() - 5 * DAY);
     add("paid2", now() - 4 * DAY);
     db.prepare("UPDATE users SET paid_ended_at = ? WHERE id = 'u'").run(now() - 3 * DAY);
     add("free1", now() - 2 * DAY);
-    expect(capCounted(db, "u", null)).toHaveLength(1);
+    add("old", now() - 31 * DAY);
+    expect(capCounted(db, "u", null)).toHaveLength(3);
   });
 });

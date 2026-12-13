@@ -123,13 +123,14 @@ function isFreeUndo(db: DB, undoOf: string | null | undefined): boolean {
  * merged proposals had counted once). Real proposals applied since the latest of 30 days ago, plan_reset_at and the cap's
  * start (plans.ts changeCapFrom). Counted: applied ones, and ones claimed and still being written (status 'proposed' with
  * applied_at set, newer than STALE_CLAIM), so parallel applies each see the others. Not counted: failed or discarded ones,
- * a first-order undo (isFreeUndo), the demo (isDemoProposal), a Tag Manager publish (capChanges), and anything before a
- * paid plan ended (paid_ended_at). The gate (session.ts checkChangeCap) and the admin Cap tab (report.ts capUsage) both read this.
+ * a first-order undo (isFreeUndo), the demo (isDemoProposal) and a Tag Manager publish (capChanges). Changes applied on a
+ * paid plan count after it ends. The gate (session.ts checkChangeCap) and the admin Cap tab (report.ts capUsage) both read this.
  */
 export function capCounted(db: DB, userId: string, resetAt: number | null, t = now()): number[] {
-  // Approvals made on a paid plan were unlimited when they were made: after it ends, Free counts from then (paid_ended_at).
-  const ended = (db.prepare("SELECT paid_ended_at FROM users WHERE id = ?").get(userId) as { paid_ended_at: number | null } | undefined)?.paid_ended_at;
-  const since = Math.max(t - ACCOUNT_WINDOW_DAYS * 86400, resetAt ?? 0, changeCapFrom(), ended ?? 0);
+  // Changes applied while on a paid plan count once it drops to Free: Free is 10 in any 30 days, however they were made.
+  // Starting Free's count at the downgrade (0.32.1–0.58.1, paid_ended_at) gave every cancelled plan 10 more changes on top
+  // of a month of unlimited ones (operator, 2026-12-13).
+  const since = Math.max(t - ACCOUNT_WINDOW_DAYS * 86400, resetAt ?? 0, changeCapFrom());
   const rows = db.prepare(`SELECT p.customer_id, p.changes, p.applied_at FROM proposals p
       LEFT JOIN proposals o ON o.id = p.undo_of
       WHERE p.user_id = ? AND p.applied_at >= ?

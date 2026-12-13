@@ -122,7 +122,7 @@ describe("lifecycle emails", () => {
     user("capped", "capped@example.com", 10); stopped("capped", 0.3); atCap("capped");
     user("recent", "recent@example.com", 10); stopped("recent", 0.3); atCap("recent"); call("recent", "account_overview", 1800);  // still in the session
     user("pro", "pro@example.com", 10, "pro"); stopped("pro", 0.3); atCap("pro");
-    // No longer at the cap (the window rolled, or a paid plan ended since): nothing.
+    // No longer at the cap (the window rolled): nothing.
     user("rolled", "rolled@example.com", 10); stopped("rolled", 0.3);
     // An earlier account-limit email doesn't hold this one back.
     user("had", "had@example.com", 10); stopped("had", 0.3); atCap("had");
