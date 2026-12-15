@@ -6,6 +6,7 @@
 export interface Release { version: string; date: string; summary: string; items?: string[] }
 
 export const CHANGELOG: Release[] = [
+  { version: "0.58.3", date: "2026-12-15", summary: "When your Google login can't read a site in Search Console under any spelling of its address, your AI now hears that, which properties the login can read, and how to get access (the property's owner adds your Google account in Search Console). It used to be told to look the property up again, which couldn't help." },
   { version: "0.58.1", date: "2026-12-13", summary: "Ad schedules with quarter-hour times (like 8:30 or 17:45) can now be changed through Camberstack, and undo puts those exact times back. Your AI can also set quarter-hour times itself. A campaign whose schedule had them used to be refused." },
   { version: "0.58.0", date: "2026-12-10", summary: "Your AI can now read a Merchant Center product's own data: ask about one product and merchant_product_issues returns its link, description, price, sale price, images and the rest as Google holds them, alongside its issues. No Merchant Center report has these, so asking a report for them now says where they are." },
   { version: "0.57.8", date: "2026-12-10", summary: "When Google Analytics refuses a property your Google login can't read, your AI now hears which properties it can read, or that its role there is too low, and how access is granted, instead of a bare \"no permission\"." },

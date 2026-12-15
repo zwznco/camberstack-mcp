@@ -556,9 +556,11 @@ undo, change history and the other services keep working. Few people ever reach 
 <p>The Search Console box was unticked on Google's sign-in screen, or you connected before the Search Console tools existed.
 The same message comes with a personal link: open it and Google adds Search Console to your connection, no reconnecting. The same goes for Google Ads.</p>
 <h3>"User does not have sufficient permission for site"</h3>
-<p>The website name must match a Search Console property exactly: <code>sc-domain:example.com</code> and
-<code>https://www.example.com/</code> are different properties. Ask <em>"List my Search Console sites"</em> first. If the site isn't
-listed, it's verified under a different Google login.</p>`;
+<p>Camberstack already tries the property that covers the site (<code>https://example.com/</code> is answered from
+<code>sc-domain:example.com</code> or <code>https://www.example.com/</code>), so this means none of your Google login's properties covers it.
+The message lists the ones it can read. To get the site's data, its owner adds your Google account in Search Console (Settings → Users and
+permissions); if you own it under another Google account, add this one there the same way. If it's listed as not verified, verify
+ownership in Search Console first.</p>`;
 
 /**
  * The guides' troubleshooting: only the app-specific fixes, then a link to the full list on /docs. Repeating the full list

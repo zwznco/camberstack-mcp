@@ -54,6 +54,32 @@ export function coveringProperty(asked: string, sites: string[]): PropertyMatch 
   return prefixes.length ? { site: prefixes[0] } : null;
 }
 
+type SiteEntry = { siteUrl: string; permissionLevel: string };
+const SHOWN = 10;
+
+/**
+ * What to say when no verified property covers `asked` (0.58.3), or null when `asked` is itself a verified property (Google
+ * refused it for some other reason; keep its text). The old hint said to use a property as search_console_sites lists it, which
+ * the AI had often already done: 4 users in the 11 days after 0.55.0 got it with no property to use (tool-errors README). So
+ * say there is none, name what this login can read, and say where access comes from.
+ */
+export function noCoverMessage(asked: string, entries: SiteEntry[]): string | null {
+  const verified = entries.filter((x) => x.permissionLevel !== "siteUnverifiedUser").map((x) => x.siteUrl);
+  if (verified.includes(asked)) return null;
+  const a = parse(asked);
+  const unverified = entries.filter((x) => x.permissionLevel === "siteUnverifiedUser").map((x) => x.siteUrl)
+    .find((u) => u === asked || (a && coveringProperty(asked, [u])));
+  const list = verified.length
+    ? `The properties it can read: ${verified.slice(0, SHOWN).join(", ")}${verified.length > SHOWN ? ` (and ${verified.length - SHOWN} more)` : ""}.`
+    : "This login has no verified Search Console property.";
+  return `This Google login can't read ${asked}. None of its Search Console properties covers it, so another `
+    + `spelling of the address won't help. ${list} `
+    + (unverified ? `${unverified} is added to this login but not verified: once ownership is verified in Search Console (Settings → `
+      + "Ownership verification), it can be read. " : "")
+    + "Otherwise the property's owner adds this Google account in Search Console (Settings → Users and permissions); if the user "
+    + "owns it under another Google account, they add this one there the same way. Tell the user which, and don't retry this site.";
+}
+
 /** Search analytics on a domain property, limited to one subdomain's pages. */
 function onHost(req: SearchAnalyticsRequest, host: string): SearchAnalyticsRequest {
   const filter = { dimension: "page", operator: "contains", expression: `://${host}/` };
@@ -76,12 +102,16 @@ export class ResolvingSearchConsole implements ScReads {
 
   /** The verified property to use for `asked`, or null when none covers it. */
   async resolve(asked: string): Promise<PropertyMatch | null> {
+    return (await this.lookup(asked)).match;
+  }
+
+  private async lookup(asked: string): Promise<{ match: PropertyMatch | null; entries?: SiteEntry[] }> {
     const known = this.matches.get(asked);
-    if (known) return known;
-    const sites = (await this.inner.sites()).filter((x) => x.permissionLevel !== "siteUnverifiedUser").map((x) => x.siteUrl);
-    const m = coveringProperty(asked, sites);
+    if (known) return { match: known };
+    const entries = await this.inner.sites();
+    const m = coveringProperty(asked, entries.filter((x) => x.permissionLevel !== "siteUnverifiedUser").map((x) => x.siteUrl));
     if (m) this.matches.set(asked, m);
-    return m;
+    return { match: m, entries };
   }
 
   private async on<T>(asked: string, run: (m: PropertyMatch) => Promise<T>): Promise<T> {
@@ -91,9 +121,10 @@ export class ResolvingSearchConsole implements ScReads {
       return await run({ site: asked });
     } catch (e) {
       if (!(e instanceof ScPermissionError) || this.skip(asked)) throw e;
-      const m = await this.resolve(asked).catch(() => null);
-      if (!m) throw e;
-      return run(m);
+      const found = await this.lookup(asked).catch(() => null);
+      if (found?.match) return run(found.match);
+      const msg = found?.entries && noCoverMessage(asked, found.entries);
+      throw msg ? new ScPermissionError(`Search Console API 403: ${msg}`) : e;
     }
   }
 

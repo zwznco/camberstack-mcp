@@ -22,7 +22,7 @@ import { SC_TARGET, ScChangeSchema, resolveScChange, scNoteAfterApply, writeSc, 
 import { DEMO_CID, DEMO_NAME, DEMO_NOTE, DEMO_SITE, DemoAds, DemoSearchConsole, demoPageFetch } from "./demo.js";
 import { fetchPage } from "./fetch-safe.js";
 import { auditSite, type PageFetcher } from "./site-audit.js";
-import { ResolvingSearchConsole, resolutionNote } from "./sc-property.js";
+import { noCoverMessage, ResolvingSearchConsole, resolutionNote } from "./sc-property.js";
 import { writeFileSync } from "node:fs";
 import { CATALOG_QUERY, FIELD_COLUMNS, catalog, checkGaql, fieldQuery, queryShape } from "./gaql.js";
 import { reportBug, reportError } from "./sentry.js";
@@ -1673,13 +1673,14 @@ export class UserSession {
   async searchConsoleSiteAudit(site: string, o: { max_pages: number; index_sample: number; limit: number }) {
     const asked = site;
     if (site !== DEMO_SITE) {
-      const entry = (await this.sc.sites()).find((x) => x.siteUrl === site);
+      const entries = await this.sc.sites();
+      const entry = entries.find((x) => x.siteUrl === site);
       if (!entry || entry.permissionLevel === "siteUnverifiedUser") {
         // A guessed property (sc-property.ts): audit the verified one that covers it, never an unverified site.
         const m = await this.sc.resolve(site);
         if (!m) {
-          throw new Error(`${site} isn't a verified Search Console property of this login. Use a site_url exactly as search_console_sites lists it: `
-            + "the audit only crawls sites the user has verified in Search Console.");
+          throw new Error(`${noCoverMessage(site, entries) ?? `This Google login can't read ${site}.`} `
+            + "The audit only crawls sites the user has verified in Search Console.");
         }
         site = m.site;
       }

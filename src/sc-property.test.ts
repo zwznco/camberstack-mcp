@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coveringProperty, resolutionNote, ResolvingSearchConsole, ScPermissionError, type ScReads } from "./sc-property.js";
+import { coveringProperty, noCoverMessage, resolutionNote, ResolvingSearchConsole, ScPermissionError, type ScReads } from "./sc-property.js";
 import { flagsOf } from "./tools.js";
 
 describe("coveringProperty", () => {
@@ -83,11 +83,39 @@ describe("ResolvingSearchConsole", () => {
     expect((f.calls[1].req as any).dimensionFilterGroups[0].filters).toEqual([own, { dimension: "page", operator: "contains", expression: "://dijon.climb-up.fr/" }]);
   });
 
-  it("leaves the error as it was when no verified property covers the site", async () => {
-    const f = fake(["sc-domain:other.com"]);
+  it("says no property covers the site, names what the login can read and where access comes from (kieet.com, 2026-12-14)", async () => {
+    const f = fake(["sc-domain:other.com", "https://www.mine.com/"]);
     const sc = new ResolvingSearchConsole(f.inner);
-    await expect(sc.sitemaps("https://unverified.test/")).rejects.toThrow(/sufficient permission/);
-    expect(sc.resolution("https://unverified.test/")).toBeUndefined();
+    const err = await sc.searchAnalytics("https://kieet.com/", req).catch((e) => e);
+    expect(err).toBeInstanceOf(ScPermissionError);
+    expect(err.message).toMatch(/^Search Console API 403: This Google login can't read https:\/\/kieet\.com\/\. None of its Search Console properties covers it/);
+    expect(err.message).toContain("The properties it can read: sc-domain:other.com, https://www.mine.com/.");
+    expect(err.message).toContain("Settings → Users and permissions");
+    expect(err.message).not.toContain("search_console_sites lists it");
+    expect(err.message).not.toContain("not verified");
+    expect(sc.resolution("https://kieet.com/")).toBeUndefined();
+  });
+
+  it("names an unverified property that covers the site, and a login with no verified property", async () => {
+    const f = fake([]);
+    const sc = new ResolvingSearchConsole(f.inner);
+    const err = await sc.sitemaps("https://unverified.test/").catch((e) => e);
+    expect(err.message).toContain("This login has no verified Search Console property.");
+    expect(err.message).toContain("https://unverified.test/ is added to this login but not verified");
+  });
+
+  it("caps the list of properties", () => {
+    const entries = Array.from({ length: 13 }, (_, i) => ({ siteUrl: `sc-domain:s${i}.com`, permissionLevel: "siteOwner" }));
+    const m = noCoverMessage("https://kieet.com/", entries)!;
+    expect(m).toContain("sc-domain:s9.com (and 3 more).");
+    expect(m).not.toContain("s10.com");
+  });
+
+  it("keeps Google's own text when the site is itself a verified property, or the listing fails", async () => {
+    expect(noCoverMessage("https://www.mine.com/", [{ siteUrl: "https://www.mine.com/", permissionLevel: "siteRestrictedUser" }])).toBeNull();
+    const f = fake([]);
+    const sc = new ResolvingSearchConsole({ ...f.inner, sites: async () => { throw new Error("Search Console API 500"); } });
+    await expect(sc.sitemaps("https://kieet.com/")).rejects.toThrow(/sufficient permission/);
   });
 
   it("never reroutes a change, nor a skipped (demo) site, nor an error that isn't the permission 403", async () => {

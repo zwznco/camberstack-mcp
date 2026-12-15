@@ -2304,7 +2304,8 @@ describe("OAuth + MCP end to end", () => {
     expect(au.sitemap.orphans).toEqual(["https://northwind-plumbing.example/blog/winterize-pipes"]);
     const stranger = await call(token, "search_console_site_audit", { site_url: "https://someone-else.test/" });
     expect(stranger.isError).toBe(true);
-    expect(stranger.text).toContain("isn't a verified Search Console property");
+    expect(stranger.text).toContain("None of its Search Console properties covers it");
+    expect(stranger.text).toContain("The audit only crawls sites the user has verified");
     expect(sc.requests.some((r) => r.site.includes("northwind"))).toBe(false);                     // never reached "Google"
 
     const q = (await call(token, "run_gaql", { customer_id: "0000000001",
