@@ -71,7 +71,7 @@ export async function campaignDetails(read: Read, campaignId: string, days: numb
   // run_gaql (2026-10-16 → 11-23). The demo has no per-action split, as conversion_tracking skips it there.
   const byAction = demo ? Promise.resolve(null) : soft(`SELECT campaign.id, segments.conversion_action_name, metrics.conversions, metrics.all_conversions,
         metrics.conversions_value FROM campaign WHERE campaign.id = ${id} AND ${dateRange(days)}`);
-  const [settings, perf, criteria, shared, assets, goals, groups, groupPerf, accountAssets] = await Promise.all([
+  const [settings, perf, criteria, shared, assets, goals, groups, groupPerf, accountAssets, goalConfig] = await Promise.all([
     read(`SELECT campaign.id, campaign.name, campaign.status, campaign.primary_status, campaign.primary_status_reasons, campaign.serving_status,
         campaign.advertising_channel_type, campaign.advertising_channel_sub_type, campaign.bidding_strategy_type,
         campaign.target_spend.cpc_bid_ceiling_micros, campaign.maximize_conversions.target_cpa_micros, campaign.maximize_conversion_value.target_roas,
@@ -111,7 +111,27 @@ export async function campaignDetails(read: Read, campaignId: string, days: numb
         asset.sitelink_asset.link_text, asset.sitelink_asset.description1, asset.sitelink_asset.description2, asset.callout_asset.callout_text,
         asset.call_asset.phone_number, asset.structured_snippet_asset.header, asset.structured_snippet_asset.values,
         asset.policy_summary.approval_status FROM customer_asset WHERE customer_asset.status != 'REMOVED'`),
+    // Whose goals the campaign bids on (0.59.0): 31 users read conversion_goal_campaign_config by campaign with run_gaql in 30 days to
+    // 2026-12-17 (goal_config_level and custom_conversion_goal; gap audit). campaign_conversion_goal alone can't say whether the
+    // goals are the account's defaults, set for this campaign, or replaced by a custom goal. A campaign on the defaults keeps its row.
+    soft(`SELECT campaign.id, conversion_goal_campaign_config.goal_config_level, custom_conversion_goal.name, custom_conversion_goal.status,
+        custom_conversion_goal.conversion_actions FROM conversion_goal_campaign_config WHERE campaign.id = ${id}`),
   ]);
+  const goalRow = goalConfig?.[0];
+  const custom = goalRow?.customConversionGoal?.name ? goalRow.customConversionGoal : null;
+  // The custom goal's actions by name: one lookup, only when there is a custom goal.
+  const customActions = custom?.conversionActions?.length
+    ? ((await soft(`SELECT conversion_action.id, conversion_action.name FROM conversion_action WHERE conversion_action.resource_name IN (${
+        custom.conversionActions.map((r: string) => `'${r.replace(/[^\w/~-]/g, "")}'`).join(", ")})`)) ?? [])
+        .map((r: any) => r.conversionAction?.name).filter(Boolean)
+    : [];
+  const level = goalRow?.conversionGoalCampaignConfig?.goalConfigLevel;
+  const goalSource = custom
+    ? { uses: "custom_goal", custom_goal: { name: custom.name, ...(custom.status && custom.status !== "ENABLED" ? { status: custom.status } : {}),
+        actions: customActions.length ? customActions : (custom.conversionActions ?? []).map((r: string) => r.split("/").pop()) } }
+    : level === "CUSTOMER" ? { uses: "account_default_goals" }
+    : level === "CAMPAIGN" ? { uses: "campaign_goals" }
+    : null;
   // Primary actions count in `conversions`; secondary ones only in `all_conversions`, so both are kept.
   const actions = ((await byAction) ?? []).map((r) => ({ action: r.segments?.conversionActionName,
     conversions: round(Number(r.metrics?.conversions ?? 0)), all_conversions: round(Number(r.metrics?.allConversions ?? 0)),
@@ -245,6 +265,7 @@ export async function campaignDetails(read: Read, campaignId: string, days: numb
     },
     assets: assetRows,
     ...(accountAssets == null ? { account_assets: { unavailable: "Google didn't return the account's assets; try again." } } : { account_assets: accountAssetRows }),
+    ...(goalSource ? { goal_source: goalSource } : {}),
     conversion_goals: (goals ?? []).map((r) => ({
       category: r.campaignConversionGoal.category, origin: r.campaignConversionGoal.origin, bids_on_it: !!r.campaignConversionGoal.biddable,
     })),
@@ -254,7 +275,7 @@ export async function campaignDetails(read: Read, campaignId: string, days: numb
       ...(r.adGroup.cpcBidMicros && Number(r.adGroup.cpcBidMicros) > 10_000 ? { max_cpc: micros(r.adGroup.cpcBidMicros) } : {}),
       ...done(byGroup.get(String(r.adGroup.id)) ?? zero()),
     })).sort((a, b) => b.cost - a.cost),
-    note: `Shared negative lists show up to ${NEGATIVES_SHOWN} keywords in all. assets are the campaign's own. account_assets are set on the whole account: one serves on this campaign (serves_here) unless the campaign has its own of that field type, and an ad group's own assets of a type replace both on that ad group. Impression shares are percents for the window.`,
+    note: `Shared negative lists show up to ${NEGATIVES_SHOWN} keywords in all. assets are the campaign's own. account_assets are set on the whole account: one serves on this campaign (serves_here) unless the campaign has its own of that field type, and an ad group's own assets of a type replace both on that ad group. goal_source says whose goals conversion_goals are: account_default_goals (the account's, changed for every campaign using them), campaign_goals (set for this campaign alone), or custom_goal (a named set of conversion actions that replaces the categories; its actions are listed). Impression shares are percents for the window.`,
   };
 }
 

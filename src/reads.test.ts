@@ -29,6 +29,23 @@ describe("read tools on the demo account", () => {
     const failed = await campaignDetails(async (q) => (/FROM customer_asset/.test(q) ? Promise.reject(new Error("x")) : read(q)), "2001", 30, true);
     expect(failed.account_assets).toHaveProperty("unavailable");
   });
+  it("campaign_details: goal_source says whose goals the campaign bids on", async () => {
+    expect((await campaignDetails(read, "2001", 30, true)).goal_source).toEqual({ uses: "account_default_goals" });
+    const cfg = (row: any, names: any[] = []) => async (q: string) =>
+      /FROM conversion_goal_campaign_config/.test(q) ? [row] : /conversion_action.resource_name IN/.test(q) ? names : read(q);
+    const own = await campaignDetails(cfg({ campaign: { id: "2001" }, conversionGoalCampaignConfig: { goalConfigLevel: "CAMPAIGN" } }), "2001", 30, true);
+    expect(own.goal_source).toEqual({ uses: "campaign_goals" });
+    const queries: string[] = [];
+    const customRead = cfg({ campaign: { id: "2001" }, conversionGoalCampaignConfig: { goalConfigLevel: "CAMPAIGN" },
+      customConversionGoal: { name: "ProMax Signups", status: "ENABLED", conversionActions: ["customers/1/conversionActions/75"] } },
+      [{ conversionAction: { id: "75", name: "Pro signup" } }]);
+    const custom = await campaignDetails(async (q) => (queries.push(q), customRead(q)), "2001", 30, true);
+    expect(custom.goal_source).toEqual({ uses: "custom_goal", custom_goal: { name: "ProMax Signups", actions: ["Pro signup"] } });
+    expect(queries.find((q) => /resource_name IN/.test(q))).toContain("'customers/1/conversionActions/75'");
+    // A failed lookup drops the section, never the answer.
+    const failed = await campaignDetails(async (q) => (/conversion_goal_campaign_config/.test(q) ? Promise.reject(new Error("x")) : read(q)), "2001", 30, true);
+    expect(failed).not.toHaveProperty("goal_source");
+  });
   it("campaign_details: an unknown campaign says where the ids are", async () => {
     await expect(campaignDetails(read, "9999", 30)).rejects.toThrow(/account_overview/);
     await expect(campaignDetails(read, "20 01", 30)).rejects.toThrow(/digits/);

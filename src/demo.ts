@@ -245,6 +245,10 @@ export class DemoAds {
       case "campaign_conversion_goal":
         return CAMPAIGNS.flatMap((c) => CONVERSION_ACTIONS.map((a) => ({ campaign: camp(c.id),
           campaignConversionGoal: goal(`campaignConversionGoals/${c.id}~${a.category}~GOOGLE_HOSTED`, a) })));
+      // Every sample campaign bids on the account's default goals.
+      case "conversion_goal_campaign_config":
+        return CAMPAIGNS.map((c) => ({ campaign: camp(c.id), conversionGoalCampaignConfig: {
+          resourceName: `customers/${DEMO_CID}/conversionGoalCampaignConfigs/${c.id}`, goalConfigLevel: "CUSTOMER" } }));
       // Account-level assets: every sample campaign inherits them (none has its own).
       case "customer_asset":
         return [
@@ -277,7 +281,7 @@ export class DemoAds {
       default:
         throw new Error(`The demo account supports these GAQL resources: customer, customer_client, campaign, ad_group, keyword_view, ad_group_criterion, `
           + `search_term_view, campaign_criterion, ad_group_ad, asset, campaign_asset, customer_asset, shared_set, shared_criterion, campaign_shared_set, user_list, recommendation, `
-          + `bidding_strategy, conversion_action, customer_conversion_goal, campaign_conversion_goal, shopping_performance_view, product_link, geo_target_constant, language_constant. "${resource}" isn't one of them.`);
+          + `bidding_strategy, conversion_action, customer_conversion_goal, campaign_conversion_goal, conversion_goal_campaign_config, shopping_performance_view, product_link, geo_target_constant, language_constant. "${resource}" isn't one of them.`);
     }
   }
 
