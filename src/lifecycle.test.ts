@@ -360,6 +360,30 @@ describe("lifecycle emails", () => {
     expect(await lc.run()).toBe(0);
   });
 
+  it("sends agency_quiet once to a Free agency login that tried one client and left a week ago (2026-12-17)", async () => {
+    const { db, lc, sent, user } = setup();
+    const on = (userId: string, cid: string, daysAgo: number) =>
+      db.prepare("INSERT INTO tool_calls (at, user_id, tool, customer_id, ok, ms, bytes) VALUES (?, ?, 'account_overview', ?, 1, 10, 10)").run(now() - daysAgo * DAY, userId, cid);
+    const agency = (id: string, accounts: number, plan = "") => { user(id, `${id}@example.com`, 20, plan); db.prepare("UPDATE users SET ads_accounts = ? WHERE id = ?").run(accounts, id); };
+    agency("left", 68); on("left", "1112223333", 8); on("left", "0000000001", 8);   // the demo doesn't count as a client
+    agency("small", 4); on("small", "1112223333", 8);                                 // not an agency
+    agency("recent", 30); on("recent", "1112223333", 3);                              // still around
+    agency("two", 30); on("two", "1112223333", 8); on("two", "4445556666", 9);        // tried more than one
+    agency("gone", 30); on("gone", "1112223333", 40);                                 // left long ago
+    agency("paying", 30, "agency"); on("paying", "1112223333", 8);
+    agency("asked", 30); on("asked", "1112223333", 8);                                // the operator already wrote
+    db.prepare("INSERT INTO email_log (user_id, kind, sent_at) VALUES ('asked', 'outreach:plan_limit', ?)").run(now() - 20 * DAY);
+    for (const id of ["left", "small", "recent", "two", "gone", "paying", "asked"])   // first_steps long gone
+      db.prepare("INSERT INTO email_log (user_id, kind, sent_at) VALUES (?, 'first_steps', ?)").run(id, now() - 18 * DAY);
+    expect(await lc.run()).toBe(1);
+    expect(sent.map((m) => m.to[0])).toEqual(["left@example.com"]);
+    expect(sent[0].subject).toBe("Camberstack on your other clients");
+    expect(sent[0].text).toContain("What stopped you from using it on the rest?");
+    expect(sent[0].text).not.toMatch(/\$|plan|upgrade/i);
+    expect(sent[0].reply_to).toBe("adam@camberstack.io");
+    expect(await lc.run()).toBe(0);
+  });
+
   it("waits for the user's morning, in their Google Ads time zone", async () => {
     let at = new Date("2026-10-13T07:12:00Z");  // 3:12am New York, 8:12am London, 6:12pm Sydney
     const { db, lc, sent, user, call, applied } = setup(() => at);

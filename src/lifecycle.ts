@@ -20,6 +20,10 @@
  *                  Pro → Agency) with a personal link to switch. Once per user. Added 2026-11-12: a Pro user with 16 accounts was
  *                  refused, clicked Agency twice and got no email, since every other upgrade email is for Free only
  *   check_in       first applied a change to a real account 2–14 days ago → a personal note from Adam asking how it went (replies go to him)
+ *   agency_quiet   a Free login that sees AGENCY_QUIET_ACCOUNTS+ Google Ads accounts, used Camberstack on exactly one of them,
+ *                  and made no call for AGENCY_QUIET_DAYS → a one-question note from Adam: what stopped them using it on the rest
+ *                  (replies go to him). Added 2026-12-17: every Free agency with 13+ accounts stopped at one client, the two
+ *                  Agency payers used 8–9, and none of the agencies that left said why
  *   welcome        signed up (still Free) and their AI app finished connecting → the first question to ask, the demo, the plans
  *   pro_welcome    on a paid plan (Plus, Pro, Agency) with a Stripe subscription → what it adds, where billing lives
  *   plan_switch:<plan>  moved between paid plans in Stripe's billing portal (billing.ts sweep, a plan_events 'switch') after
@@ -115,7 +119,9 @@ const GAP_DAYS = 3;
 const CHECK_IN_AFTER_SALES_DAYS = 7;
 /** Kinds that pitch a plan: the four upgrade emails, and the operator's personal notes about a limit (gaql-reliability outreach). */
 const SALES_SQL = "(kind IN ('limit_reached','switch_wanted','change_limit','paid_limit') OR kind LIKE 'outreach:%')";
-const PRIORITY: Record<string, number> = { limit_reached: 0, paid_limit: 0, change_limit: 0, first_steps: 1, check_in: 2 };
+const PRIORITY: Record<string, number> = { limit_reached: 0, paid_limit: 0, change_limit: 0, first_steps: 1, check_in: 2, agency_quiet: 3 };
+/** agency_quiet: Google Ads accounts the login must see, and days without a call before it goes. */
+const AGENCY_QUIET_ACCOUNTS = 10, AGENCY_QUIET_DAYS = 7;
 /** For users whose Google Ads time zone we never saw: 9am Central is 10 Eastern, 7 Pacific. */
 const FALLBACK_TZ = "America/Chicago";
 
@@ -124,7 +130,7 @@ function localHour(at: Date, tz: string | null | undefined): number {
   const fmt = (zone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", hourCycle: "h23" }).format(at));
   try { return fmt(tz || FALLBACK_TZ); } catch { return fmt(FALLBACK_TZ); }
 }
-type Kind = "first_steps" | "limit_reached" | "paid_limit" | "change_limit" | "check_in" | "welcome" | "pro_welcome" | "cancel_feedback" | `plan_switch:${string}`;
+type Kind = "first_steps" | "limit_reached" | "paid_limit" | "change_limit" | "check_in" | "agency_quiet" | "welcome" | "pro_welcome" | "cancel_feedback" | `plan_switch:${string}`;
 /** welcome shipped at this time (2026-10-14); everyone who signed up before it never gets one. */
 const WELCOME_SINCE = 1792001873;
 /** A welcome that hasn't gone out a day after signup (mail down that long) is dropped, not sent late. */
@@ -227,6 +233,16 @@ export class Lifecycle {
       WHERE u.email_opt_out = 0 AND ${notSent("check_in")}
       GROUP BY u.id HAVING first BETWEEN ? AND ?`)
       .all(DEMO_CID, t - (15 + CHECK_IN_AFTER_SALES_DAYS) * DAY, t - 2 * DAY) as { id: string; email: string; time_zone: string | null; first: number }[];
+    // A Free agency login that tried exactly one client and left (none: first_steps covers it), its last call AGENCY_QUIET_DAYS
+    // to two weeks ago (the upper bound carries the spacing hold). Not after a personal outreach note from the operator: that already asked.
+    const agencyQuiet = this.d.db.prepare(`SELECT u.id, u.email, u.time_zone, max(c.at) last FROM users u
+      JOIN tool_calls c ON c.user_id = u.id
+      WHERE ${eligible} AND coalesce(u.ads_accounts, 0) >= ? AND ${notSent("agency_quiet")}
+        AND NOT EXISTS (SELECT 1 FROM email_log e WHERE e.user_id = u.id AND e.kind LIKE 'outreach:%')
+        AND (SELECT count(DISTINCT q.customer_id) FROM tool_calls q WHERE q.user_id = u.id AND q.customer_id GLOB '[0-9]*'
+          AND q.customer_id <> ?) = 1
+      GROUP BY u.id HAVING last BETWEEN ? AND ?`)
+      .all(AGENCY_QUIET_ACCOUNTS, DEMO_CID, t - (AGENCY_QUIET_DAYS + 7 + GAP_DAYS) * DAY, t - AGENCY_QUIET_DAYS * DAY) as { id: string; email: string; time_zone: string | null }[];
     // Upper bounds carry a day past the nominal window (waiting for their morning can take up to ~21h), plus the longest
     // spacing hold below, so a held email still goes.
     const at = this.d.clock?.() ?? new Date();
@@ -253,6 +269,7 @@ export class Lifecycle {
       ...atCap.filter(okNow).map((u) => ({ kind: "change_limit" as const, id: u.id, email: u.email, days: 0, opens: u.opens,
         afterAccountEmail: accountEmailed.has(u.id), stopped: this.stoppedProposal(u.id, u.error) })),
       ...checkIn.filter(ok).map((u) => ({ kind: "check_in" as const, id: u.id, email: u.email, days: 0 })),
+      ...agencyQuiet.filter(ok).map((u) => ({ kind: "agency_quiet" as const, id: u.id, email: u.email, days: 0 })),
     ];
     return spaced(due, lastEmail, lastSales, t);
   }
@@ -280,7 +297,8 @@ export class Lifecycle {
       : u.kind === "limit_reached" ? limitReached(this.d.baseUrl, this.d.upgradeLink(u.id), u.opens)
       : u.kind === "paid_limit" ? paidLimit(this.d.baseUrl, u.plan === "agency" ? "agency" : u.plan === "pro" ? "pro" : "plus",
         u.plan === "agency" ? this.d.agency75Link?.(u.id) ?? null : u.plan === "pro" ? this.d.agencyLink?.(u.id) ?? null : this.d.upgradeLink(u.id), u.opens)
-      : u.kind === "change_limit" ? changeLimit(this.d.baseUrl, this.d.plusLink?.(u.id) ?? null, this.d.upgradeLink(u.id), u.opens, u.afterAccountEmail, u.stopped, this.d.plansLink?.(u.id) ?? null) : checkInEmail();
+      : u.kind === "change_limit" ? changeLimit(this.d.baseUrl, this.d.plusLink?.(u.id) ?? null, this.d.upgradeLink(u.id), u.opens, u.afterAccountEmail, u.stopped, this.d.plansLink?.(u.id) ?? null)
+      : u.kind === "agency_quiet" ? agencyQuietEmail() : checkInEmail();
   }
 
   /**
@@ -389,6 +407,7 @@ export class Lifecycle {
     await this.send(to, limitReached(this.d.baseUrl, `${this.d.baseUrl}/account?upgrade=1`, "2026-11-13"), "preview");
     await this.send(to, changeLimit(this.d.baseUrl, `${this.d.baseUrl}/account?upgrade=plus`, `${this.d.baseUrl}/account?upgrade=1`, "2026-12-02"), "preview");
     await this.send(to, checkInEmail(), "preview");
+    await this.send(to, agencyQuietEmail(), "preview");
     await this.send(to, welcome(this.d.baseUrl), "preview");
     await this.send(to, proWelcome(this.d.baseUrl, "pro"), "preview");
     await this.send(to, proWelcome(this.d.baseUrl, "plus"), "preview");
@@ -608,6 +627,22 @@ camberstack.io`,
       + p("Two quick questions, if you have a minute:")
       + `<ol style="margin:0 0 14px;padding-left:22px">${qs.map((q) => `<li>${q}</li>`).join("")}</ol>`
       + p("I read every reply and fix things quickly, so even one line helps.") + p("Thanks,<br>Adam<br>camberstack.io")),
+  };
+}
+
+/** agency_quiet: one question, no pitch (the operator, 2026-12-17: a pitch repeats /plans, a long note reads desperate). */
+function agencyQuietEmail() {
+  const ask = "You connected an agency login and tried Camberstack on one client. What stopped you from using it on the rest?";
+  return {
+    subject: "Camberstack on your other clients",
+    text: `Hi,
+
+I'm Adam, I built Camberstack. ${ask} A one-line reply is plenty.
+
+Thanks,
+Adam
+camberstack.io`,
+    html: wrap(p("Hi,") + p(`I'm Adam, I built Camberstack. ${ask} A one-line reply is plenty.`) + p("Thanks,<br>Adam<br>camberstack.io")),
   };
 }
 
