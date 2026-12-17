@@ -816,7 +816,8 @@ describe("OAuth + MCP end to end", () => {
       const r = await call(token, "account_overview", { customer_id: "111-222-3333", days: 30 });
       expect(r.json.attention).toEqual({
         ads_with_policy_problems: [{ ad_id: "9", status: "DISAPPROVED", ad_group: "Drains", campaign: "Search", reasons: ["DESTINATION_NOT_WORKING"] }],
-        primary_conversions_quiet_for_30_days: [{ name: "Never", last_conversion: "never" }, { name: "Old", last_conversion: "2020-01-01" }],
+        primary_conversions_quiet_for_30_days: { actions: [{ name: "Never", last_conversion: "never" }, { name: "Old", last_conversion: "2020-01-01" }],
+          note: expect.stringContaining("call conversion_tracking with days 30") },
       });
     } finally { ads.search = realSearch; }
   });

@@ -1192,7 +1192,12 @@ export class UserSession {
       // Google's link carries placeholders for its own tracking; the page opens without them.
       ...(recs.length && pageRows[0]?.metrics?.optimizationScoreUrl ? { recommendations_page: String(pageRows[0].metrics.optimizationScoreUrl).replace(/&?[a-z]*=?%[A-Z_]+%/g, "") } : {}),
       ...stopped.out,
-      ...(quiet.length ? { primary_conversions_quiet_for_30_days: quiet } : {}),
+      // A note naming the next step, as conversions_stopped has (2026-12-17): without one, 42% of flagged accounts reached
+      // conversion_tracking within the hour and most went back to reports (scripts/pain-points/README.md).
+      ...(quiet.length ? { primary_conversions_quiet_for_30_days: { actions: quiet,
+        note: `Bidding optimizes for these, and none recorded a conversion in ${ATTENTION_CONVERSION_DAYS} days. Before changing bids or budgets, `
+          + `call conversion_tracking with days ${ATTENTION_CONVERSION_DAYS}: its fix gives the steps for each action, naming the change to propose `
+          + `(repair the tag, form or import, or stop bidding on an action the business no longer uses).` } } : {}),
       ...shortCalls(actions, calls),
       ...keywordUrlOverrides(keywords, liveAds),
       ...bidStrategyChanges(campaignChanges),
