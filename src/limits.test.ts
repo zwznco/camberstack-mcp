@@ -84,6 +84,13 @@ describe("Google fetch: a connection that never opened", () => {
     await expect(fetchGoogle(f, "https://example.test/", {}, 0)).rejects.toThrow(new RegExp(`^${UNREACHABLE}.*nothing was sent`));
     expect(calls()).toBe(2);
   });
+  it("names the host and the low-level code, so a later read can tell DNS from routing", async () => {
+    const both = () => new TypeError("fetch failed", { cause: Object.assign(new AggregateError([{ code: "ECONNREFUSED" }, { code: "ENETUNREACH" }]), { code: undefined }) });
+    const { f } = flaky([both(), both()]);
+    const err = await fetchGoogle(f, "https://googleads.googleapis.com/v22/x", {}, 0).catch((e: Error) => e);
+    expect((err as Error).message).toMatch(new RegExp(`^${UNREACHABLE} \\(googleads\\.googleapis\\.com: ECONNREFUSED/ENETUNREACH;`));
+    expect((err as Error).message.indexOf("ENETUNREACH")).toBeLessThan(200);
+  });
   it("never retries a failure after the request may have reached Google", async () => {
     const reset = new TypeError("fetch failed", { cause: Object.assign(new Error("other side closed"), { code: "ECONNRESET" }) });
     const { f, calls } = flaky([reset]);

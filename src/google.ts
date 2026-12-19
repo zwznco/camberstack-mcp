@@ -158,6 +158,14 @@ export function neverSent(e: unknown): boolean {
   if (!cause) return false;
   return NOT_SENT.has(cause.code ?? "") || (cause.errors ?? []).some((x) => NOT_SENT.has(x.code ?? ""));
 }
+/** The low-level codes behind a failed fetch (ENETUNREACH, EAI_AGAIN, …), deduplicated. On 2026-12-19 01:01 a 2-minute
+ *  run of "couldn't reach Google" left no way to tell DNS from routing from a refused connection: the message dropped the
+ *  code and the logs went with the next deploy. tool_calls.error keeps it now. */
+export function causeCodes(e: unknown): string {
+  const cause = (e as { cause?: { code?: string; errors?: { code?: string }[] } })?.cause;
+  const codes = [cause?.code, ...(cause?.errors ?? []).map((x) => x.code)].filter((c): c is string => !!c);
+  return [...new Set(codes)].join("/") || "unknown";
+}
 /** Starts the message for a call that couldn't reach Google at all; alerts.ts and session.ts recognise it by this text. */
 export const UNREACHABLE = "Camberstack couldn't reach Google";
 
@@ -176,7 +184,9 @@ export async function fetchGoogle(f: FetchLike, url: string, init: RequestInit =
       }
       if (!neverSent(e)) throw e;
       if (attempt === 0) { await new Promise((r) => setTimeout(r, retryWaitMs)); continue; }
-      throw new Error(`${UNREACHABLE} (a network problem on Camberstack's side, not your request; nothing was sent, so nothing changed). `
+      // Host and code first: session.ts quotes only the first 200 characters of this inside the account check's message.
+      let host = "?"; try { host = new URL(url).host; } catch { /* keep "?" */ }
+      throw new Error(`${UNREACHABLE} (${host}: ${causeCodes(e)}; a network problem on Camberstack's side, not your request; nothing was sent, so nothing changed). `
         + "Try again in a minute.", { cause: e });
     }
   }
