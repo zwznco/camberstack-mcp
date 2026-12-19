@@ -441,35 +441,35 @@ function usersPage(v: View): string {
   const users = v.all ? r.users : r.users.filter((u) => (u.last_seen_at ?? u.created_at) >= since);
   const shown = v.all && users.length < r.funnel.all.connected ? `${users.length} of ${r.funnel.all.connected} users` : `${users.length} users`;
   const toggle = v.all ? `all time · <a href="/users">seen ${inW(v.days)}</a>` : `seen ${inW(v.days)} · <a href="?all=1">all</a>`;
-  return switchingCard(v) + askedPlansCard(v) + fitsCards(v, users) + retentionCard(v) + sharingCard(v, true) + card(shown, table(["user", "plan", "signed up", "last seen", ["calls", "r"], ["errors", "r"], ["applied", "r"], ["accounts", "r"], "app"],
+  return switchingCard(v) + askedPlansCard(v) + fitsCards(v) + retentionCard(v) + sharingCard(v, true) + card(shown, table(["user", "plan", "signed up", "last seen", ["calls", "r"], ["errors", "r"], ["applied", "r"], ["accounts", "r"], "app"],
     users.map((u) => [userLink(v, u.id, u.email), planBadge(u.plan, u.paying),
       when(u.created_at), when(u.last_seen_at), num(u.calls), bad(u.errors), num(u.applied), usedOf(u.used_accounts, u.ads_accounts, u.ads_managers),
       `<span class="muted">${esc(u.client ?? "—")}</span>`]), "No users.", "users"),
     `<small>${toggle}</small>`);
 }
 
+/** Plans smallest first, for "on a smaller plan than the one they fit". */
+const PLAN_RANK: Record<string, number> = { free: 0, plus: 1, pro: 2, agency: 3, agency75: 4 };
+
 /**
- * Free users sized for a paid plan by the Google Ads ad accounts their login sees (users.ads_accounts, as of their last account
- * list; managers not counted): Pro is 2–PRO_ACCOUNTS, Agency up to AGENCY_ACCOUNTS, Agency 75 above it while it's sold
- * (agency75On; otherwise Agency takes everyone above Pro). The users table's rows, so the same window and ?all=1 toggle; a login
- * whose accounts were never listed isn't sized.
+ * Users sized for a bigger plan than theirs by the Google Ads ad accounts their login sees (report.ts fits: users.ads_accounts as
+ * of their last account list, managers not counted): Pro is 2–PRO_ACCOUNTS, Agency up to AGENCY_ACCOUNTS, Agency 75 above it
+ * while it's sold (agency75On; otherwise Agency takes everyone above Pro). Free and paid alike, whenever last seen: a lead list,
+ * so the users table's window doesn't apply. A login whose accounts were never listed isn't sized.
  */
-function fitsCards(v: View, users: Report["users"]): string {
-  const free = users.filter((u) => u.plan === "free" && (u.ads_accounts ?? 0) > 1)
-    .sort((a, b) => (b.ads_accounts ?? 0) - (a.ads_accounts ?? 0) || (b.last_seen_at ?? 0) - (a.last_seen_at ?? 0));
-  const cols: (string | [string, "r"])[] = ["user", ["accounts", "r"], ["calls", "r"], ["applied", "r"], ["last seen", "r"]];
-  const seen = v.all ? "all time" : `seen ${inW(v.days)}`;
-  const one = (plan: string, lo: number, hi = Infinity) => {
-    const us = free.filter((u) => u.ads_accounts! >= lo && u.ads_accounts! <= hi);
+function fitsCards(v: View): string {
+  const cols: (string | [string, "r"])[] = ["user", ["accounts", "r"], ["applied", "r"], ["last seen", "r"]];
+  const one = (plan: string, key: string, lo: number, hi = Infinity) => {
+    const us = v.report.fits.filter((u) => u.ads_accounts >= lo && u.ads_accounts <= hi && (PLAN_RANK[u.plan] ?? 0) < PLAN_RANK[key]!);
     const range = hi === Infinity ? `${lo}+` : `${lo}–${hi}`;
-    return card(`Free, fits ${plan} <span class="dim">${us.length}</span>`,
-      table(cols, us.map((u) => [userLink(v, u.id, u.email), usedOf(u.used_accounts, u.ads_accounts, u.ads_managers), num(u.calls),
-        num(u.applied), `<span class="r">${when(u.last_seen_at)}</span>`]), `No Free user ${seen} sees ${range} Google Ads accounts.`),
-      `<small title="Free, and their login sees ${range} Google Ads ad accounts (managers not counted) as of its last account list. accounts: used / visible.">free · ${range} accounts · ${seen}</small>`);
+    return card(`${plan} <span class="dim">${us.length}</span>`,
+      table(cols, us.map((u) => [`${userLink(v, u.id, u.email)} ${planBadge(u.plan, u.paying)}`, usedOf(u.used_accounts, u.ads_accounts, u.ads_managers),
+        num(u.applied), `<span class="r">${when(u.last_seen_at)}</span>`]), `Nobody on a smaller plan sees ${range} Google Ads accounts.`),
+      `<small title="On a smaller plan than ${plan}, and their login sees ${range} Google Ads ad accounts (managers not counted) as of its last account list. accounts: used / visible.">fits · ${range} accounts · all time</small>`);
   };
-  return one("Pro", 2, PRO_ACCOUNTS) + (agency75On()
-    ? one("Agency", PRO_ACCOUNTS + 1, AGENCY_ACCOUNTS) + one("Agency 75", AGENCY_ACCOUNTS + 1)
-    : one("Agency", PRO_ACCOUNTS + 1));
+  return one("Pro", "pro", 2, PRO_ACCOUNTS) + (agency75On()
+    ? one("Agency", "agency", PRO_ACCOUNTS + 1, AGENCY_ACCOUNTS) + one("Agency 75", "agency75", AGENCY_ACCOUNTS + 1)
+    : one("Agency", "agency", PRO_ACCOUNTS + 1));
 }
 
 /** Accounts shared across logins (report.ts sharing): how Free could be multiplied. On the overview only when there is one. */

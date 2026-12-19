@@ -232,6 +232,17 @@ export function buildReport(db: DB, o: ReportOptions) {
        FROM {U} u ORDER BY coalesce(u.last_seen_at, u.created_at) DESC LIMIT 200`)
       // Applied changes as the cap counts them (the Cap tab, the account page, billing): one number everywhere.
       .map((u) => ({ ...u, applied: capCounted(db, u.id, u.plan_reset_at).length })),
+    /**
+     * Everyone whose login sees 2+ Google Ads ad accounts (managers not counted), whenever last seen and past the users list's 200:
+     * the Users tab sizes them for a plan (admin.ts fitsCards).
+     */
+    fits: q<{ id: string; email: string; plan: string; paying: number; last_seen_at: number | null; plan_reset_at: number | null;
+               used_accounts: number; ads_accounts: number; ads_managers: number | null }>(
+      `SELECT u.id, u.email, u.plan, ${PAYING} paying, u.last_seen_at, u.plan_reset_at, u.ads_accounts, u.ads_managers,
+         (SELECT count(DISTINCT customer_id) FROM tool_calls c WHERE c.user_id = u.id AND c.ok = 1 AND c.customer_id IS NOT NULL
+            AND ${ON_ADS}) used_accounts
+       FROM {U} u WHERE u.ads_accounts > 1 ORDER BY u.ads_accounts DESC, coalesce(u.last_seen_at, u.created_at) DESC`)
+      .map((u) => ({ ...u, applied: capCounted(db, u.id, u.plan_reset_at).length })),
     tools: q<{ tool: string; calls: number; users: number; errors: number; avg_ms: number; max_ms: number }>(
       `SELECT tool, count(*) calls, count(DISTINCT c.user_id) users, sum(ok = 0) errors, cast(avg(ms) AS int) avg_ms, max(ms) max_ms
        FROM tool_calls c JOIN {U} u ON u.id = c.user_id WHERE at >= ? GROUP BY tool ORDER BY calls DESC`, since),

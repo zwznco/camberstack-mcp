@@ -2609,13 +2609,15 @@ describe("OAuth + MCP end to end", () => {
     const asked = await (await fetch(`${admin}/users`, { headers: { cookie } })).text();
     expect(asked).toContain("Asked about plans");
     expect(asked.slice(asked.indexOf("Asked about plans"), asked.indexOf("Asked about plans") + 2000)).toContain(`href="/users/${id}`);
-    // Free users sized for a paid plan by the ad accounts their login sees: 2–5 fits Pro, 6–25 Agency, 26+ Agency 75 (while it's
-    // sold; otherwise Agency is 6+).
+    // Users sized for a bigger plan than theirs by the ad accounts their login sees: 2–5 Pro, 6–25 Agency, 26+ Agency 75 (while
+    // it's sold; otherwise Agency is 6+). Whenever last seen: no window.
     const fit = async () => { const h = await (await fetch(`${admin}/users`, { headers: { cookie } })).text();
       const at = (t: string) => h.includes(t) ? h.slice(h.indexOf(t), h.indexOf("</section>", h.indexOf(t))) : "";
-      return { pro: at("Free, fits Pro <"), agency: at("Free, fits Agency <"), a75: at("Free, fits Agency 75 <") }; };
-    const plan = (db.prepare("SELECT plan, ads_accounts FROM users WHERE id = ?").get(id)) as { plan: string; ads_accounts: number | null };
-    db.prepare("UPDATE users SET plan = 'free', ads_accounts = 4 WHERE id = ?").run(id);
+      return { pro: at("<h2>Pro <"), agency: at("<h2>Agency <"), a75: at("<h2>Agency 75 <") }; };
+    const was = (db.prepare("SELECT plan, ads_accounts, last_seen_at, created_at FROM users WHERE id = ?").get(id)) as
+      { plan: string; ads_accounts: number | null; last_seen_at: number | null; created_at: number };
+    db.prepare("UPDATE users SET plan = 'free', ads_accounts = 4, last_seen_at = ?, created_at = 1 WHERE id = ?")
+      .run(Math.floor(Date.now() / 1000) - 100 * 86400, id);     // idle 100 days: off the users table, still a lead
     let f = await fit();
     expect(f.pro).toContain(`href="/users/${id}`);
     expect(f.agency).not.toContain(`href="/users/${id}`);
@@ -2628,16 +2630,20 @@ describe("OAuth + MCP end to end", () => {
       f = await fit();
       expect(f.agency).not.toContain(`href="/users/${id}`);
       expect(f.a75).toContain(`href="/users/${id}`);
-      db.prepare("UPDATE users SET ads_accounts = 25 WHERE id = ?").run(id);
+      db.prepare("UPDATE users SET ads_accounts = 10 WHERE id = ?").run(id);
       f = await fit();
       expect(f.agency).toContain(`href="/users/${id}`);
       expect(f.a75).not.toContain(`href="/users/${id}`);
+      db.prepare("UPDATE users SET plan = 'pro' WHERE id = ?").run(id);   // paid, on a smaller plan: still listed
+      expect((await fit()).agency).toContain(`href="/users/${id}`);
+      db.prepare("UPDATE users SET plan = 'agency' WHERE id = ?").run(id); // already on it: not
+      expect((await fit()).agency).not.toContain(`href="/users/${id}`);
     } finally { setAgency75(false); }
-    expect(f.pro).not.toContain(`href="/users/${id}`);
-    db.prepare("UPDATE users SET ads_accounts = 1 WHERE id = ?").run(id);
+    db.prepare("UPDATE users SET plan = 'free', ads_accounts = 1 WHERE id = ?").run(id);
     f = await fit();
     expect(f.pro + f.agency).not.toContain(`href="/users/${id}`);
-    db.prepare("UPDATE users SET plan = ?, ads_accounts = ? WHERE id = ?").run(plan.plan, plan.ads_accounts, id);
+    db.prepare("UPDATE users SET plan = ?, ads_accounts = ?, last_seen_at = ?, created_at = ? WHERE id = ?")
+      .run(was.plan, was.ads_accounts, was.last_seen_at, was.created_at, id);
     // The Cap tab: in the nav and rendered only with the change cap on.
     expect(await (await fetch(`${admin}/cap`, { headers: { cookie } })).text()).toContain("Cap is off.");
     setChangeCap(10);
