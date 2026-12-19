@@ -9,7 +9,7 @@ const KEY = { offerId: "sku/1", contentLanguage: "en", feedLabel: "US" };
 const PRIMARY = "accounts/5/dataSources/10";
 
 /** A fake Merchant API with one primary feed and whatever data sources and inputs the calls leave behind. */
-function fakeGoogle(o: { input?: string; rule?: object[] } = {}) {
+function fakeGoogle(o: { input?: string; rule?: object[]; languages?: string[] } = {}) {
   const calls: { method: string; url: string; body?: any }[] = [];
   const sources: any[] = [{ name: PRIMARY, displayName: "Shop feed", input: o.input ?? "FILE",
     primaryProductDataSource: { defaultRule: { takeFromDataSources: o.rule ?? [{ self: true }] } } }];
@@ -26,8 +26,8 @@ function fakeGoogle(o: { input?: string; rule?: object[] } = {}) {
     }
     if (method === "PATCH") { sources[0].primaryProductDataSource = body.primaryProductDataSource; return json(sources[0]); }
     if (url.startsWith("products/v1/accounts/5/products/")) return json({ dataSource: PRIMARY, productAttributes: { title: "Pump", price: { amountMicros: "10000000", currencyCode: "EUR" } } });
-    if (url.startsWith("reports/v1/")) return json({ results: [{ productView: { offerId: "sku/1", languageCode: "en", feedLabel: "US" } },
-      { productView: { offerId: "sku/1", languageCode: "en", feedLabel: "US" } }] });
+    if (url.startsWith("reports/v1/")) return json({ results: (o.languages ?? ["en"]).flatMap((l) => [{ productView: { offerId: "sku/1", languageCode: l, feedLabel: "US" } },
+      { productView: { offerId: "sku/1", languageCode: l, feedLabel: "US" } }]) });
     return json({});
   }) as typeof fetch;
   return { calls, sources, m: new MerchantClient(async () => "t", () => null, f, new OverrideStore()) };
@@ -88,7 +88,22 @@ describe("MerchantClient writes", () => {
     expect(r.describe).toContain("price 10.00 EUR → 9.50 EUR");
     expect(r.operations[0]!.overrides).toEqual({ price: { amountMicros: "9500000", currencyCode: "EUR" } });
   });
+
+  it("excludes an offer_id in every language it's in, but won't guess which copy's attributes to change", async () => {
+    const g = fakeGoogle({ languages: ["cs", "en"] });
+    const ex = await resolveMcChange(g.m, "5", McChangeSchema.parse({ type: "exclude_products", offer_ids: ["sku/1"], destinations: ["SHOPPING_ADS"] }));
+    expect(ex.operations.map((o) => o.key.contentLanguage)).toEqual(["cs", "en"]);
+    expect(ex.operations.every((o) => sameExcluded(o.overrides, ["SHOPPING_ADS"]))).toBe(true);
+    expect(ex.describe).toContain("Exclude 1 product from shopping ads: sku/1 (2 feeds: cs/US, en/US)");
+    await writeMc(g.m, "5", ex.operations);
+    const inc = await resolveMcChange(g.m, "5", McChangeSchema.parse({ type: "include_products", offer_ids: ["sku/1"], destinations: ["SHOPPING_ADS"] }));
+    expect(inc.operations).toHaveLength(2);
+    await expect(resolveMcChange(g.m, "5", McChangeSchema.parse({ type: "set_product_attributes", offer_id: "sku/1", attributes: { title: "X" } })))
+      .rejects.toThrow(/is in 2 feeds \(cs\/US, en\/US\)/);
+  });
 });
+
+const sameExcluded = (o: unknown, d: string[]) => JSON.stringify((o as { excludedDestinations?: string[] } | null)?.excludedDestinations) === JSON.stringify(d);
 
 describe("Merchant Center changes (demo)", () => {
   const fresh = (): Merchant => new DemoMerchant();

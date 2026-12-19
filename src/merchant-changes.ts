@@ -138,21 +138,29 @@ function apiValue(attr: Attr, v: unknown, currency: string): unknown {
   return v;
 }
 
-async function findProduct(m: Merchant, accountId: string, offer: string) {
+/** Every product an offer_id names: one per language and feed label (a store selling in two languages has two). */
+async function findProducts(m: Merchant, accountId: string, offer: string) {
   let keys = await m.productKeys(accountId, offer);
   if (!keys.length) {
     const exact = await offerIdIgnoringCase(m, accountId, offer);
     if (exact) keys = await m.productKeys(accountId, exact);
   }
   if (!keys.length) throw new Error(`No product with offer_id ${offer} in Merchant Center account ${accountId} (offer_id is the product's ID in the feed).`);
-  if (keys.length > 1) {
-    throw new Error(`offer_id ${offer} is in ${keys.length} feeds (${keys.map((k) => `${k.contentLanguage}/${k.feedLabel}`).join(", ")}); `
+  return Promise.all(keys.map(async (key) => {
+    const product = await m.product(accountId, key);
+    return { key, primary: product.dataSource, attributes: product.attributes, title: String(product.attributes.title ?? offer),
+      current: await m.overrides(accountId, key) };
+  }));
+}
+
+/** The one product an offer_id names, for changes whose values differ by language (exclusions take every copy). */
+async function findProduct(m: Merchant, accountId: string, offer: string) {
+  const ps = await findProducts(m, accountId, offer);
+  if (ps.length > 1) {
+    throw new Error(`offer_id ${offer} is in ${ps.length} feeds (${ps.map((p) => `${p.key.contentLanguage}/${p.key.feedLabel}`).join(", ")}); `
       + "Camberstack changes one product at a time and can't tell which is meant. Change it in Merchant Center.");
   }
-  const key = keys[0]!;
-  const product = await m.product(accountId, key);
-  return { key, primary: product.dataSource, attributes: product.attributes, title: String(product.attributes.title ?? offer),
-    current: await m.overrides(accountId, key) };
+  return ps[0]!;
 }
 
 /**
@@ -264,8 +272,7 @@ export async function resolveMcChange(m: Merchant, accountId: string, change: Mc
     case "include_products": {
       const exclude = change.type === "exclude_products";
       const ops: McOp[] = [], already: string[] = [];
-      for (const offer of [...new Set(change.offer_ids)]) {
-        const p = await findProduct(m, accountId, offer);
+      for (const offer of [...new Set(change.offer_ids)]) for (const p of await findProducts(m, accountId, offer)) {
         const have = new Set((p.attributes.excludedDestinations as string[] | undefined) ?? []);
         const ours = new Set((p.current?.excludedDestinations as string[] | undefined) ?? []);
         const todo = change.destinations.filter((d) => (exclude ? !have.has(d) : ours.has(d)));
@@ -275,11 +282,16 @@ export async function resolveMcChange(m: Merchant, accountId: string, change: Mc
         ops.push({ key: p.key, primary: p.primary, before: p.current, overrides: cleaned(ours.size ? { ...rest, excludedDestinations: [...ours] } : rest) });
       }
       const where = change.destinations.map((d) => d.toLowerCase().replace(/_/g, " ")).join(", ");
+      // An offer_id in several languages or feed labels is one product to the user: name it once, with its copies.
+      const copies = new Map<string, string[]>();
+      for (const o of ops) copies.set(o.key.offerId, [...(copies.get(o.key.offerId) ?? []), `${o.key.contentLanguage}/${o.key.feedLabel}`]);
+      const named = [...copies].map(([id, c]) => (c.length > 1 ? `${id} (${c.length} feeds: ${c.join(", ")})` : id));
       // Only Camberstack's own exclusions can be lifted here; one set in the feed stays.
-      const skipped = already.length ? ` (${already.length} already ${exclude ? "excluded" : "not excluded by Camberstack"}: ${already.slice(0, 5).join(", ")}${already.length > 5 ? ", …" : ""})` : "";
+      const done = [...new Set(already)].filter((id) => !copies.has(id));  // a copy already right, the other changing: it's in ops
+      const skipped = done.length ? ` (${done.length} already ${exclude ? "excluded" : "not excluded by Camberstack"}: ${done.slice(0, 5).join(", ")}${done.length > 5 ? ", …" : ""})` : "";
       return { ...base, operations: ops,
-        describe: `${exclude ? "Exclude" : "Include again"} ${ops.length} product${ops.length === 1 ? "" : "s"} ${exclude ? "from" : "in"} ${where}: `
-          + `${ops.map((o) => o.key.offerId).slice(0, 10).join(", ")}${ops.length > 10 ? ", …" : ""}${skipped}`
+        describe: `${exclude ? "Exclude" : "Include again"} ${copies.size} product${copies.size === 1 ? "" : "s"} ${exclude ? "from" : "in"} ${where}: `
+          + `${named.slice(0, 10).join(", ")}${named.length > 10 ? ", …" : ""}${skipped}`
           + (exclude && change.destinations.includes("SHOPPING_ADS") ? " ⚠ they stop showing in Shopping and Performance Max ads" : "")
           + await linkLines(m, accountId, ops),
         inverse: ops.length ? { type: "restore_product_overrides", products: ops.map((o) => ({ key: o.key, primary: o.primary, overrides: o.before })) } : undefined };

@@ -6,6 +6,7 @@
 export interface Release { version: string; date: string; summary: string; items?: string[] }
 
 export const CHANGELOG: Release[] = [
+  { version: "0.59.2", date: "2026-12-19", summary: "Excluding a Merchant Center product from Shopping ads or free listings (and including it again) now works when the same offer_id is in several languages or feeds, as a store selling in two languages has: every copy changes, and the summary names them. It used to refuse and send you to Merchant Center." },
   { version: "0.59.1", date: "2026-12-17", summary: "When account_overview finds primary conversions that recorded nothing in 30 days, your AI is now pointed to conversion_tracking, which gives the steps that fix each one, before it changes bids or budgets. It used to get only the list of quiet actions." },
   { version: "0.59.0", date: "2026-12-17", summary: "campaign_details now says whose conversion goals a campaign bids on: the account's defaults (change them and every campaign using them changes), goals set for that campaign alone, or a custom goal, with its name and the conversion actions in it." },
   { version: "0.58.3", date: "2026-12-15", summary: "When your Google login can't read a site in Search Console under any spelling of its address, your AI now hears that, which properties the login can read, and how to get access (the property's owner adds your Google account in Search Console). It used to be told to look the property up again, which couldn't help." },
