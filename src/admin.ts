@@ -15,7 +15,7 @@ import { GA_TARGET } from "./ga4-changes.js";
 import { GTM_TARGET } from "./gtm-changes.js";
 import { SC_TARGET } from "./search-console-changes.js";
 import { esc } from "./pages.js";
-import { changeCap, changeCapFrom, planLabel } from "./plans.js";
+import { AGENCY_ACCOUNTS, agency75On, changeCap, changeCapFrom, planLabel, PRO_ACCOUNTS } from "./plans.js";
 import { SERVER_VERSION } from "./tools.js";
 import { AUDIENCES, DAILY_LIMIT, PRESETS, render as renderAnnouncement, type Announcements, type Preset, type SendState } from "./announce.js";
 import { CHOICES, LANGS, SURVEY_ID, choiceLabel, langFor } from "./survey.js";
@@ -441,11 +441,35 @@ function usersPage(v: View): string {
   const users = v.all ? r.users : r.users.filter((u) => (u.last_seen_at ?? u.created_at) >= since);
   const shown = v.all && users.length < r.funnel.all.connected ? `${users.length} of ${r.funnel.all.connected} users` : `${users.length} users`;
   const toggle = v.all ? `all time · <a href="/users">seen ${inW(v.days)}</a>` : `seen ${inW(v.days)} · <a href="?all=1">all</a>`;
-  return switchingCard(v) + askedPlansCard(v) + retentionCard(v) + sharingCard(v, true) + card(shown, table(["user", "plan", "signed up", "last seen", ["calls", "r"], ["errors", "r"], ["applied", "r"], ["accounts", "r"], "app"],
+  return switchingCard(v) + askedPlansCard(v) + fitsCards(v, users) + retentionCard(v) + sharingCard(v, true) + card(shown, table(["user", "plan", "signed up", "last seen", ["calls", "r"], ["errors", "r"], ["applied", "r"], ["accounts", "r"], "app"],
     users.map((u) => [userLink(v, u.id, u.email), planBadge(u.plan, u.paying),
       when(u.created_at), when(u.last_seen_at), num(u.calls), bad(u.errors), num(u.applied), usedOf(u.used_accounts, u.ads_accounts, u.ads_managers),
       `<span class="muted">${esc(u.client ?? "—")}</span>`]), "No users.", "users"),
     `<small>${toggle}</small>`);
+}
+
+/**
+ * Free users sized for a paid plan by the Google Ads ad accounts their login sees (users.ads_accounts, as of their last account
+ * list; managers not counted): Pro is 2–PRO_ACCOUNTS, Agency up to AGENCY_ACCOUNTS, Agency 75 above it while it's sold
+ * (agency75On; otherwise Agency takes everyone above Pro). The users table's rows, so the same window and ?all=1 toggle; a login
+ * whose accounts were never listed isn't sized.
+ */
+function fitsCards(v: View, users: Report["users"]): string {
+  const free = users.filter((u) => u.plan === "free" && (u.ads_accounts ?? 0) > 1)
+    .sort((a, b) => (b.ads_accounts ?? 0) - (a.ads_accounts ?? 0) || (b.last_seen_at ?? 0) - (a.last_seen_at ?? 0));
+  const cols: (string | [string, "r"])[] = ["user", ["accounts", "r"], ["calls", "r"], ["applied", "r"], ["last seen", "r"]];
+  const seen = v.all ? "all time" : `seen ${inW(v.days)}`;
+  const one = (plan: string, lo: number, hi = Infinity) => {
+    const us = free.filter((u) => u.ads_accounts! >= lo && u.ads_accounts! <= hi);
+    const range = hi === Infinity ? `${lo}+` : `${lo}–${hi}`;
+    return card(`Free, fits ${plan} <span class="dim">${us.length}</span>`,
+      table(cols, us.map((u) => [userLink(v, u.id, u.email), usedOf(u.used_accounts, u.ads_accounts, u.ads_managers), num(u.calls),
+        num(u.applied), `<span class="r">${when(u.last_seen_at)}</span>`]), `No Free user ${seen} sees ${range} Google Ads accounts.`),
+      `<small title="Free, and their login sees ${range} Google Ads ad accounts (managers not counted) as of its last account list. accounts: used / visible.">free · ${range} accounts · ${seen}</small>`);
+  };
+  return one("Pro", 2, PRO_ACCOUNTS) + (agency75On()
+    ? one("Agency", PRO_ACCOUNTS + 1, AGENCY_ACCOUNTS) + one("Agency 75", AGENCY_ACCOUNTS + 1)
+    : one("Agency", PRO_ACCOUNTS + 1));
 }
 
 /** Accounts shared across logins (report.ts sharing): how Free could be multiplied. On the overview only when there is one. */

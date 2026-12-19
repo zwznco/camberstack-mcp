@@ -21,7 +21,7 @@ import { PUBLIC_MC_CHANGES } from "./merchant-changes.js";
 import { SERVER_VERSION, servicesOf } from "./tools.js";
 import { CHANGELOG } from "./changelog.js";
 import { adsMcpServersPage, chatgptGuidePage, claudeGuidePage, docsPage, geminiGuidePage, homePage, llmsTxt, merchantCenterPage, plansPage, searchConsolePage } from "./pages.js";
-import { parseCapFrom, parseChangeCap, servicesAnd, servicesOr, setChangeCap, setDailyAds } from "./plans.js";
+import { parseCapFrom, parseChangeCap, servicesAnd, servicesOr, setAgency75, setChangeCap, setDailyAds } from "./plans.js";
 import { CATALOG_QUERY } from "./gaql.js";
 import { reportBug } from "./sentry.js";
 const MONTHS = ["JANUARY", "FEBRUARY", "MARCH", "APRIL", "MAY", "JUNE", "JULY", "AUGUST", "SEPTEMBER", "OCTOBER", "NOVEMBER", "DECEMBER"];
@@ -2609,6 +2609,35 @@ describe("OAuth + MCP end to end", () => {
     const asked = await (await fetch(`${admin}/users`, { headers: { cookie } })).text();
     expect(asked).toContain("Asked about plans");
     expect(asked.slice(asked.indexOf("Asked about plans"), asked.indexOf("Asked about plans") + 2000)).toContain(`href="/users/${id}`);
+    // Free users sized for a paid plan by the ad accounts their login sees: 2–5 fits Pro, 6–25 Agency, 26+ Agency 75 (while it's
+    // sold; otherwise Agency is 6+).
+    const fit = async () => { const h = await (await fetch(`${admin}/users`, { headers: { cookie } })).text();
+      const at = (t: string) => h.includes(t) ? h.slice(h.indexOf(t), h.indexOf("</section>", h.indexOf(t))) : "";
+      return { pro: at("Free, fits Pro <"), agency: at("Free, fits Agency <"), a75: at("Free, fits Agency 75 <") }; };
+    const plan = (db.prepare("SELECT plan, ads_accounts FROM users WHERE id = ?").get(id)) as { plan: string; ads_accounts: number | null };
+    db.prepare("UPDATE users SET plan = 'free', ads_accounts = 4 WHERE id = ?").run(id);
+    let f = await fit();
+    expect(f.pro).toContain(`href="/users/${id}`);
+    expect(f.agency).not.toContain(`href="/users/${id}`);
+    db.prepare("UPDATE users SET ads_accounts = 30 WHERE id = ?").run(id);
+    f = await fit();
+    expect(f.a75).toBe("");                                   // Agency 75 not sold: Agency takes 6+
+    expect(f.agency).toContain(`href="/users/${id}`);
+    setAgency75(true);
+    try {
+      f = await fit();
+      expect(f.agency).not.toContain(`href="/users/${id}`);
+      expect(f.a75).toContain(`href="/users/${id}`);
+      db.prepare("UPDATE users SET ads_accounts = 25 WHERE id = ?").run(id);
+      f = await fit();
+      expect(f.agency).toContain(`href="/users/${id}`);
+      expect(f.a75).not.toContain(`href="/users/${id}`);
+    } finally { setAgency75(false); }
+    expect(f.pro).not.toContain(`href="/users/${id}`);
+    db.prepare("UPDATE users SET ads_accounts = 1 WHERE id = ?").run(id);
+    f = await fit();
+    expect(f.pro + f.agency).not.toContain(`href="/users/${id}`);
+    db.prepare("UPDATE users SET plan = ?, ads_accounts = ? WHERE id = ?").run(plan.plan, plan.ads_accounts, id);
     // The Cap tab: in the nav and rendered only with the change cap on.
     expect(await (await fetch(`${admin}/cap`, { headers: { cookie } })).text()).toContain("Cap is off.");
     setChangeCap(10);
