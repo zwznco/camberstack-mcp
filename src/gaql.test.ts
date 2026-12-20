@@ -422,6 +422,19 @@ describe("the 2026-12-06 batch (gaql-reliability open candidates a-d, f)", () =>
     expect(checkGaql("SELECT segments.hour FROM keyword_view", c)[0]).toContain("FROM campaign or FROM customer or FROM ad_group");
   });
 
+  it("(j) sends a metric refused FROM customer to campaign, not to per-row views", () => {
+    const m = { name: "metrics.phone_calls", category: "METRIC", dataType: "INT64", selectable: true, filterable: true } as FieldMeta;
+    const c = mk(m, A("customer.id"),
+      R("customer"),
+      R("campaign", { attributeResources: ["customer"], metrics: [m.name] }),
+      R("asset_field_type_view", { attributeResources: ["customer"], metrics: [m.name] }),
+      R("keyword_view", { attributeResources: ["ad_group", "campaign", "customer"], metrics: [m.name] }));
+    const e = checkGaql(`SELECT customer.id, ${m.name} FROM customer`, c)[0]!;
+    expect(e).toContain("query it FROM campaign");
+    expect(e).not.toContain("keyword_view");
+    expect(e).not.toContain("one row per customer");
+  });
+
   it("(c) says which value holds a resource a bad enum value names", () => {
     const c = mk(R("change_event"), R("bidding_strategy"), R("campaign"), A("campaign.bidding_strategy", { dataType: "RESOURCE_NAME" }),
       A("change_event.change_resource_type", { dataType: "ENUM", enumValues: ["AD_GROUP", "CAMPAIGN", "CAMPAIGN_BUDGET"] }));

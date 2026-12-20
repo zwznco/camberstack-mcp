@@ -460,7 +460,9 @@ function whereFrom(f: FieldMeta, cat: Catalog, from: string, fields: string[] = 
   const named = [...exact, ...near];
   // With no view named and no keyword_view, a per-row view is a guess: search_budget_lost_impression_share FROM ad_group was
   // offered hotel_group_view and travel_activity_group_view, which only those verticals have (5 cases / 3+ users, 2026-11).
-  if (grain.length && (named.length || grain.includes("keyword_view"))) {
+  // Every view carries customer, so FROM customer names no grain: metrics.phone_calls FROM customer was sent to keyword_view,
+  // asset_field_type_view, asset_set_type_view and targeting_expansion_view instead of campaign (21 calls / 7 users, 2026-10 → 12).
+  if (grain.length && (named.length || (grain.includes("keyword_view") && from !== "customer"))) {
     const rest = ["keyword_view"].filter((r) => grain.includes(r) && !named.includes(r));
     const pick = [...named, ...rest, ...grain.filter((r) => !named.includes(r) && !rest.includes(r))].slice(0, named.length || 4);
     return `; query it FROM ${pick.join(" or FROM ")}, ${pick.length > 1 ? "each keeping" : "which keeps"} one row per ${from}, with its fields`;
