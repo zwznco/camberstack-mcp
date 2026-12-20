@@ -6,6 +6,7 @@
 export interface Release { version: string; date: string; summary: string; items?: string[] }
 
 export const CHANGELOG: Release[] = [
+  { version: "0.59.3", date: "2026-12-20", summary: "Clearer Google Ads query errors in three cases. Asking for phone calls or top impression share for the whole account now points your AI to campaigns, where Google reports them, instead of to niche reports. Asking for a detail Google only returns inside a larger setting (such as a location group's radius) now says to ask for that setting whole, instead of saying it doesn't exist. And a report name that doesn't exist now names the fields that hold what it was after." },
   { version: "0.59.2", date: "2026-12-19", summary: "Excluding a Merchant Center product from Shopping ads or free listings (and including it again) now works when the same offer_id is in several languages or feeds, as a store selling in two languages has: every copy changes, and the summary names them. It used to refuse and send you to Merchant Center." },
   { version: "0.59.1", date: "2026-12-17", summary: "When account_overview finds primary conversions that recorded nothing in 30 days, your AI is now pointed to conversion_tracking, which gives the steps that fix each one, before it changes bids or budgets. It used to get only the list of quiet actions." },
   { version: "0.59.0", date: "2026-12-17", summary: "campaign_details now says whose conversion goals a campaign bids on: the account's defaults (change them and every campaign using them changes), goals set for that campaign alone, or a custom goal, with its name and the conversion actions in it." },
@@ -23,10 +24,6 @@ export const CHANGELOG: Release[] = [
   {
     version: "0.57.0", date: "2026-12-08",
     summary: "Camberstack has a second address for apps that list it under Google Analytics: https://camberstack.io/analytics/mcp. It's the same connection with every tool, and your AI starts from your GA4 properties instead of Google Ads. Nothing changes if you connected through https://camberstack.io/mcp.",
-  },
-  {
-    version: "0.56.1", date: "2026-12-08",
-    summary: "When your AI asks Google Ads for a detail Google only returns as part of a larger setting (such as the radius of a location group), the error now says to ask for that setting whole, instead of saying the detail doesn't exist. And when it asks for a report that doesn't exist, the error names the fields that hold what it was after, not just the nearest report name.",
   },
   {
     version: "0.56.0", date: "2026-12-07",
