@@ -325,6 +325,10 @@ export function openDb(dataDir: string): DB {
   if (!cols.has("signup_client_id")) db.exec("ALTER TABLE users ADD COLUMN signup_client_id TEXT");
   // Which MCP URL a user first connected through (server.ts ENTRIES): 'analytics' for /analytics/mcp, else NULL (/mcp).
   if (!cols.has("signup_entry")) db.exec("ALTER TABLE users ADD COLUMN signup_entry TEXT");
+  // The browser's preferred language at the last Google sign-in (Accept-Language's first tag, e.g. "pt-BR"; survey.ts
+  // recordLocale, 2026-12-20): what emails are written in. time_zone only fills once an account is picked, so the users
+  // who never got that far had no language at all (105 of 112 barely-used Free users).
+  if (!cols.has("locale")) db.exec("ALTER TABLE users ADD COLUMN locale TEXT");
   // ad_conversions.kind gained 'oppref' (2026-11-15). SQLite can't alter a CHECK, so a table made before then is rebuilt.
   const adc = (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'ad_conversions'").get() as { sql: string } | undefined)?.sql ?? "";
   if (adc && !adc.includes("'oppref'")) {

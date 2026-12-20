@@ -24,8 +24,9 @@ import { AdConversions } from "./adconversions.js";
 import { Lifecycle, RUN_EVERY, lifecycleSigningKey } from "./lifecycle.js";
 import { retain } from "./retention.js";
 import { Announcements } from "./announce.js";
-import { Survey } from "./survey.js";
+import { Survey, recordLocale } from "./survey.js";
 import { CancelSurvey } from "./cancel-survey.js";
+import { PaySurvey } from "./pay-survey.js";
 import { CHANGELOG } from "./changelog.js";
 import { aboutPage, changelogPage, docsPage, errorPage, infoPage, surveyPage, homePage, chatgptGuidePage, chatgptGuidePagePt, chatgptGuidePageEs, claudeGuidePage, geminiGuidePage, adsMcpServersPage, llmsTxt, merchantCenterPage, analyticsPage, tagManagerPage, plansPage, privacyPage, robotsTxt, searchConsolePage, SITEMAP_PATHS, sitemapXml, termsPage, toolsPage } from "./pages.js";
 import { AGENCY75_ACCOUNTS, setAgency75, setChangeCap, setDailyAds } from "./plans.js";
@@ -109,7 +110,10 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
   });
   // Same key as unsubscribe links (a different message is signed), so no new secret.
   const survey = new Survey({ db, baseUrl: cfg.baseUrl, signingKey: lifecycleSigningKey(cfg.encryptionKey) });
-  const announcements = new Announcements({ db, lifecycle, internalEmails, canSend: !!cfg.mail, survey });
+  const paySurvey = new PaySurvey({ db, baseUrl: cfg.baseUrl, signingKey: lifecycleSigningKey(cfg.encryptionKey),
+    submit: (email, message) => submitFeedback({ db, mailFetch: overrides.mailFetch, operator,
+      mail: cfg.mail && { apiKey: cfg.mail.apiKey, from: cfg.mail.from, replyTo: cfg.mail.replyTo } }, email, "other", message, "pay survey email") });
+  const announcements = new Announcements({ db, lifecycle, internalEmails, canSend: !!cfg.mail, survey, paySurvey });
   const info = (title: string, body: string) => infoPage(cfg.baseUrl, title, body);
 
   const provider = new CamberstackProvider(db, {
@@ -261,6 +265,7 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
       }, state ? readCookie(req, consentCookie(state)) : undefined);
       res.append("Set-Cookie", `${consentCookie(state!)}=; Path=/oauth/; Max-Age=0; SameSite=Lax${cfg.baseUrl.startsWith("https://") ? "; Secure" : ""}`);
       if (done.userId) {
+        recordLocale(db, done.userId, req.headers["accept-language"]);
         analytics.event(req, "connect");
         adConversions.record(req, res, done.userId, !!done.created);
       }
@@ -457,6 +462,7 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
   lifecycle.mount(app, info);
   survey.mount(app, (lang, title, body) => surveyPage(cfg.baseUrl, lang, title, body));
   cancelSurvey.mount(app, (title, body) => surveyPage(cfg.baseUrl, "en", title, body));
+  paySurvey.mount(app, (lang, title, body) => surveyPage(cfg.baseUrl, lang, title, body));
 
   // Page-view beacon (analytics.ts): only browsers that run JS are counted, which keeps bots out.
   const beaconJs = BEACON_JS + (cfg.ga4MeasurementId ? gtagJs(cfg.ga4MeasurementId) : "");

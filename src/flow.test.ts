@@ -521,7 +521,7 @@ async function connect(cookie?: string, state = "xyz", ip?: string, resource?: s
   expect(g.searchParams.get("scope")).not.toContain("webmasters.readonly");
 
   const back = await fetch(`${base}/oauth/google/callback?code=gcode&state=${g.searchParams.get("state")}`,
-    { redirect: "manual", headers: { cookie: [cookie, consent].filter(Boolean).join("; ") } });
+    { redirect: "manual", headers: { cookie: [cookie, consent].filter(Boolean).join("; "), "accept-language": "pt-BR,pt;q=0.9,en;q=0.8" } });
   expect(back.status).toBe(302);
   lastCallbackCookies = back.headers.get("set-cookie") ?? "";
   const cb = new URL(back.headers.get("location")!);
@@ -3459,6 +3459,8 @@ describe("OAuth + MCP end to end", () => {
     try {
       const t = await connect(undefined, "ga", "10.9.9.9", url);
       expect(db.prepare("SELECT signup_entry e FROM users WHERE google_sub = 'google-sub-ga-listing'").get()).toEqual({ e: "analytics" });
+      // The browser's language at sign-in, for writing emails in it (survey.ts recordLocale).
+      expect(db.prepare("SELECT locale FROM users WHERE google_sub = 'google-sub-ga-listing'").get()).toEqual({ locale: "pt-BR" });
       const rpc = async (path: string, method: string, params: object = {}) => (await (await fetch(`${base}${path}`, {
         method: "POST", headers: { Authorization: `Bearer ${t}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
         body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),

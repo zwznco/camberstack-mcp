@@ -18,8 +18,9 @@ import { esc } from "./pages.js";
 import { AGENCY_ACCOUNTS, agency75On, changeCap, changeCapFrom, planLabel, PRO_ACCOUNTS } from "./plans.js";
 import { SERVER_VERSION } from "./tools.js";
 import { AUDIENCES, DAILY_LIMIT, PRESETS, render as renderAnnouncement, type Announcements, type Preset, type SendState } from "./announce.js";
-import { CHOICES, LANGS, SURVEY_ID, choiceLabel, langFor } from "./survey.js";
+import { CHOICES, LANGS, SURVEY_ID, choiceLabel, langOf } from "./survey.js";
 import { CANCEL_REASONS, type CancelReason } from "./cancel-survey.js";
+import { AUTOMATIONS, PAY_CHOICES, PAY_SURVEY, type PayChoice } from "./pay-survey.js";
 import { REACH_BUCKETS, WINDOW_DAYS } from "./history.js";
 
 export interface AdminDeps {
@@ -741,25 +742,39 @@ ${ready ? "" : `<p class="warn">Locked: what this describes isn't live yet. A te
 ${card("Preview", `<div class="pad"><p class="dim" style="margin:0 0 4px">Subject</p><p style="margin:0 0 16px;font-weight:600">${esc(m.subject)}</p>
 <div class="mail">${m.html}<hr><p class="dim" style="font-size:12px">You're getting this because you connected Camberstack (camberstack.io) to Google Ads. … Unsubscribe</p></div></div>`)}
 ${card(st.sent_at ? "Recipients" : `Recipients (${to.length})`, st.sent_at ? `<p class="empty">Sent to ${people(st.sent)}. It can't send again.</p>`
-    : p.personal ? table(["email", "plan", "language"], to.map((u) => [esc(u.email), esc(u.plan), esc(langFor(u.time_zone))]), "Nobody matches this audience.")
+    : p.personal ? table(["email", "plan", "language"], to.map((u) => [esc(u.email), esc(u.plan), esc(langOf(u))]), "Nobody matches this audience.")
     : table(["email", "plan"], to.map((u) => [esc(u.email), esc(u.plan)]), "Nobody matches this audience."))}
 </div>
-${p.id === SURVEY_ID ? surveyCard(ann, to) : ""}
+${p.id === SURVEY_ID ? surveyCard(ann, to) : p.id === PAY_SURVEY ? paySurveyCard(ann) : ""}
 ${STYLE}`;
 }
 
 /** The survey's answers: each user's latest click, by choice and by the email's language; plus who gets which language. */
-function surveyCard(ann: Announcements, to: { time_zone: string | null }[]): string {
+function surveyCard(ann: Announcements, to: { time_zone: string | null; locale: string | null }[]): string {
   const r = ann.surveyResults();
   if (!r) return "";
   const pct = (n: number) => r.total ? ` <span class="dim">${Math.round(100 * n / r.total)}%</span>` : "";
   const planned: Record<string, number> = {};
-  for (const u of to) planned[langFor(u.time_zone)] = (planned[langFor(u.time_zone)] ?? 0) + 1;
+  for (const u of to) planned[langOf(u)] = (planned[langOf(u)] ?? 0) + 1;
   return `<div class="grid2">
 ${card(`Answers (${r.total} ${r.total === 1 ? "person" : "people"}, ${r.clicks} clicks)`, table(["answer", "people"],
     CHOICES.map((c) => [esc(choiceLabel(c)), `${r.byChoice[c] ?? 0}${pct(r.byChoice[c] ?? 0)}`]), "No answers yet."))}
 ${card("By language", table(["language", "answered", "still to send"],
     LANGS.map((l) => [l, String(r.byLang[l] ?? 0), String(planned[l] ?? 0)]), "—"))}
+</div>`;
+}
+
+/** The pay survey's answers (each user's latest click), automations first; notes arrive as feedback (PAY-SURVEY.md). */
+function paySurveyCard(ann: Announcements): string {
+  const r = ann.paySurveyResults();
+  if (!r) return "";
+  const pct = (n: number) => r.total ? ` <span class="dim">${Math.round(100 * n / r.total)}%</span>` : "";
+  const row = (c: PayChoice) => [esc(PAY_CHOICES[c]), `${r.byChoice[c] ?? 0}${pct(r.byChoice[c] ?? 0)}`];
+  const order = [...AUTOMATIONS, ...(Object.keys(PAY_CHOICES) as PayChoice[]).filter((c) => !AUTOMATIONS.includes(c))];
+  return `<div class="grid2">
+${card(`Answers (${r.total} ${r.total === 1 ? "person" : "people"}, ${r.clicks} clicks, ${r.notes} ${r.notes === 1 ? "note" : "notes"})`,
+    table(["answer", "people"], order.map(row), "No answers yet."))}
+${card("Answered in", table(["language", "people"], LANGS.map((l) => [l, String(r.byLang[l] ?? 0)]), "—"))}
 </div>`;
 }
 

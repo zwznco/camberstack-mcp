@@ -36,6 +36,34 @@ export function langFor(tz: string | null | undefined): Lang {
   return "en";
 }
 
+/** The first language tag of an Accept-Language header ("pt-BR,pt;q=0.9,en;q=0.8" → "pt-BR"), or null if there's none. */
+export function parseLocale(header: string | string[] | undefined): string | null {
+  const first = String(Array.isArray(header) ? header[0] ?? "" : header ?? "").split(",")[0].split(";")[0].trim();
+  return /^[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8}){0,3}$/.test(first) ? first : null;
+}
+
+/** Keeps the browser's language from a sign-in on the user, for writing their emails (users.locale). */
+export function recordLocale(db: DB, userId: string, header: string | string[] | undefined): void {
+  const l = parseLocale(header);
+  if (l) db.prepare("UPDATE users SET locale = ? WHERE id = ?").run(l, userId);
+}
+
+/** The language among LANGS to write to a user in: their browser's at sign-in, else their time zone's, else English. */
+export function langOf(u: { locale?: string | null; time_zone?: string | null }): Lang {
+  const primary = (u.locale ?? "").split("-")[0].toLowerCase();
+  if (primary) return (LANGS as readonly string[]).includes(primary) ? primary as Lang : "en";
+  return langFor(u.time_zone);
+}
+
+/** The language among LANGS a browser asks for (Accept-Language, in order), or null if none of them is one. */
+export function langOfBrowser(header: string | string[] | undefined): Lang | null {
+  for (const part of String(Array.isArray(header) ? header.join(",") : header ?? "").split(",")) {
+    const primary = part.split(";")[0].trim().split("-")[0].toLowerCase();
+    if ((LANGS as readonly string[]).includes(primary)) return primary as Lang;
+  }
+  return null;
+}
+
 interface Copy {
   subject: string; hi: string; intro: string; options: Record<Choice, string>; bye: string;
   /** Thank-you page. {choice} is the label they clicked. */

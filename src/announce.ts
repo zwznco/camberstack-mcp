@@ -24,11 +24,23 @@ export const MANY_ACCOUNTS = 5;
 import { now } from "./db.js";
 import type { Lifecycle } from "./lifecycle.js";
 import { esc } from "./pages.js";
-import { LANGS, SURVEY_ID, type Lang, type Survey } from "./survey.js";
+import { LANGS, SURVEY_ID, langOf, type Lang, type Survey } from "./survey.js";
+import { PAY_SURVEY, type PaySurvey } from "./pay-survey.js";
 
-export type Audience = "all" | "free" | "pro" | "many_accounts";
+/** barely_used: a Free login that made fewer than this many tool calls ever (PAY-SURVEY.md). */
+export const BARELY_USED_CALLS = 5;
+/** ...and signed up at least this many days before the send, so welcome and first_steps have had their go. */
+export const BARELY_USED_MIN_DAYS = 7;
+
+/** What a personal preset builds its links with. */
+export interface SurveyLinks { survey?: Survey; pay?: PaySurvey }
+/** Who an announcement goes to; time_zone and locale pick a personal preset's language (survey.ts langOf). */
+export interface Recipient { id: string; email: string; plan: string; time_zone: string | null; locale: string | null }
+
+export type Audience = "all" | "free" | "pro" | "many_accounts" | "barely_used";
 export const AUDIENCES: Record<Audience, string> = { all: "Everyone", free: "Free plan", pro: "Paid and complimentary plans (Plus, Pro, Agency)",
-  many_accounts: `Free or Plus logins reaching ${MANY_ACCOUNTS}+ Google Ads client accounts` };
+  many_accounts: `Free or Plus logins reaching ${MANY_ACCOUNTS}+ Google Ads client accounts`,
+  barely_used: `Free logins with fewer than ${BARELY_USED_CALLS} tool calls ever, signed up ${BARELY_USED_MIN_DAYS}+ days before the send` };
 
 export interface Preset {
   id: string;
@@ -41,7 +53,7 @@ export interface Preset {
   /** Plain text: blank lines between paragraphs, "- " bullets, **bold**, [text](https://…) links, bare https:// URLs. */
   body: string;
   /** A different email per recipient (their language, their own links); subject and body above are the English preview. */
-  personal?: (u: { id: string; time_zone: string | null }, s: Survey, lang?: Lang) => { subject: string; body: string; rtl?: boolean };
+  personal?: (u: Recipient, s: SurveyLinks, lang: Lang) => { subject: string; body: string; rtl?: boolean };
 }
 
 export const PRESETS: Preset[] = [
@@ -180,9 +192,43 @@ You've been using Camberstack with your Google accounts. Which of these should i
 
 Thanks,
 Adam`,
-    personal: (u, s, lang) => s.email(u.id, u.time_zone, lang),
+    personal: (u, s, lang) => need(s.survey).email(u.id, u.time_zone, lang),
+  },
+  {
+    id: PAY_SURVEY,
+    plan: "One-click question to Free users who connected but barely used it (projects/camberstack/PAY-SURVEY.md): which of four automations "
+      + "would be worth paying for, or why none would. In the browser's language from sign-in, else the time zone's; English opens with a "
+      + "row of links to the question in 7 other languages. Decision rule: PAY-SURVEY.md; counts on this page.",
+    audience: "barely_used",
+    subject: "Would any of these be worth paying for?",
+    body: `[Ler em português](https://camberstack.io/pick/q) · [Leer en español](https://camberstack.io/pick/q) · [اقرأ بالعربية](https://camberstack.io/pick/q) · [Türkçe oku](https://camberstack.io/pick/q) · [Lire en français](https://camberstack.io/pick/q) · [Auf Deutsch lesen](https://camberstack.io/pick/q) · [中文阅读](https://camberstack.io/pick/q)
+
+Hi,
+
+You connected Camberstack to your Google account but haven't used it much, and I'd like to understand why. I'm Adam, and I built it.
+
+Which of these, done for you automatically, would be worth paying for? One click is your answer, no reply needed. None of them runs on its own yet: your click decides which I build first.
+
+- [Stop wasted spend: each week, find search terms that cost money but never convert, and block them once I approve](https://camberstack.io/pick)
+- [Watch my conversion tracking: tell me when conversions stop recording, with the fix ready](https://camberstack.io/pick)
+- [Catch disapproved ads: tell me when Google rejects an ad, with a compliant rewrite ready](https://camberstack.io/pick)
+- [Guard my budget: tell me when spend jumps or a campaign stops showing ads](https://camberstack.io/pick)
+- [I didn't know what to ask it: show me where to start](https://camberstack.io/pick)
+- [I don't run Google Ads](https://camberstack.io/pick)
+- [I was just looking](https://camberstack.io/pick)
+
+Or just reply to this email. I read every one.
+
+Thanks,
+Adam`,
+    personal: (u, s, lang) => need(s.pay).email(u.id, lang),
   },
 ];
+
+function need<T>(x: T | undefined): T {
+  if (!x) throw new Error("This announcement needs its survey links, which aren't set up.");
+  return x;
+}
 
 export interface SendState { started_at: number | null; sent_at: number | null; sent: number }
 
@@ -200,8 +246,9 @@ export interface AnnounceDeps {
   canSend: boolean;
   dailyLimit?: number;
   sleep?: (ms: number) => Promise<void>;
-  /** Builds the survey preset's per-recipient links; a personal preset can't send without it. */
+  /** Build the survey presets' per-recipient links; a personal preset can't send without its own. */
   survey?: Survey;
+  paySurvey?: PaySurvey;
 }
 
 export class Announcements {
@@ -213,6 +260,8 @@ export class Announcements {
 
   /** The survey's answers so far (survey.ts), for its page in the admin. */
   surveyResults() { return this.d.survey?.results() ?? null; }
+  /** The pay survey's answers so far (pay-survey.ts). */
+  paySurveyResults() { return this.d.paySurvey?.results() ?? null; }
 
   /** False while what the preset describes isn't live yet. */
   ready(p: Preset): boolean { return p.ready?.() ?? true; }
@@ -233,14 +282,16 @@ export class Announcements {
   }
 
   /** Who it would go to now, or still will if a send was interrupted. Empty once it has been sent. */
-  recipients(p: Preset): { id: string; email: string; plan: string; time_zone: string | null }[] {
+  recipients(p: Preset): Recipient[] {
     const s = this.state(p.id);
     if (s.sent_at) return [];
     const plan = p.audience === "free" ? "AND u.plan = 'free'" : p.audience === "pro" ? "AND u.plan != 'free'"
-      : p.audience === "many_accounts" ? `AND u.plan IN ('free', 'plus') AND coalesce(u.ads_accounts, 0) >= ${MANY_ACCOUNTS}` : "";
-    return (this.d.db.prepare(`SELECT u.id, u.email, u.plan, u.time_zone FROM users u WHERE u.email_opt_out = 0 ${plan} AND u.created_at <= ?
+      : p.audience === "many_accounts" ? `AND u.plan IN ('free', 'plus') AND coalesce(u.ads_accounts, 0) >= ${MANY_ACCOUNTS}`
+      : p.audience === "barely_used" ? `AND u.plan = 'free' AND u.created_at <= ${(s.started_at ?? now()) - BARELY_USED_MIN_DAYS * DAY}
+          AND (SELECT count(*) FROM tool_calls t WHERE t.user_id = u.id) < ${BARELY_USED_CALLS}` : "";
+    return (this.d.db.prepare(`SELECT u.id, u.email, u.plan, u.time_zone, u.locale FROM users u WHERE u.email_opt_out = 0 ${plan} AND u.created_at <= ?
         AND NOT EXISTS (SELECT 1 FROM email_log e WHERE e.user_id = u.id AND e.kind = ?) ORDER BY u.created_at`)
-      .all(s.started_at ?? now(), `announce:${p.id}`) as { id: string; email: string; plan: string; time_zone: string | null }[])
+      .all(s.started_at ?? now(), `announce:${p.id}`) as Recipient[])
       .filter((u) => !this.d.internalEmails.has(u.email.toLowerCase()));
   }
 
@@ -252,16 +303,15 @@ export class Announcements {
     if (!p.personal) { await this.d.lifecycle.sendAnnouncement(to, render(p, true), "preview"); return; }
     const sleep = this.d.sleep ?? ((ms: number) => new Promise((r) => setTimeout(r, ms)));
     for (const lang of LANGS) {
-      await this.d.lifecycle.sendAnnouncement(to, this.message(p, { id: "preview", time_zone: null }, true, lang), "preview");
+      await this.d.lifecycle.sendAnnouncement(to, this.message(p, { id: "preview", email: to, plan: "free", time_zone: null, locale: null }, true, lang), "preview");
       await sleep(GAP_MS);
     }
   }
 
   /** The email one recipient gets. */
-  private message(p: Preset, u: { id: string; time_zone: string | null }, test: boolean, lang?: Lang) {
+  private message(p: Preset, u: Recipient, test: boolean, lang?: Lang) {
     if (!p.personal) return render(p, test);
-    if (!this.d.survey) throw new Error("This announcement needs the survey links (Survey), which aren't set up.");
-    const m = p.personal(u, this.d.survey, lang);
+    const m = p.personal(u, { survey: this.d.survey, pay: this.d.paySurvey }, lang ?? langOf(u));
     return render(m, test, m.rtl);
   }
 
