@@ -544,7 +544,7 @@ since (a budget, a status, an end date), nothing is applied and ${app} shows you
 If everything in it is already in place, there's nothing left to apply. Proposals don't expire: an older one that still matches your account applies as approved.</p>
 <h3>"Plan limit"</h3>
 <p>The Free plan covers one Google Ads account at a time; another opens once it has gone ${ACCOUNT_WINDOW_DAYS} days unused. On a second account, it says when another account opens
-and how to upgrade. Undo and change history always work. <a href="/#pricing">Plans</a>.</p>${capOn() ? `
+and how to upgrade. If a paid plan ends after you used it on more accounts than Free covers, your AI asks which one Free keeps. Undo and change history always work. <a href="/#pricing">Plans</a>.</p>${capOn() ? `
 <h3>"Change limit"</h3>
 <p>The Free plan includes ${freeChanges()}. Past that, applying a proposal stops: nothing is applied, the proposal stays open, and
 the answer says when the next change opens. Asking, reading, proposing, undo and change history keep working. Plus has unlimited changes on

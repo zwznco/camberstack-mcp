@@ -419,14 +419,40 @@ export class UserSession {
    * flipped it back (duosco, 2026-12-07 and 12-10).
    */
   private usage(pool: Pool = "ads"): { c: string; last: number }[] {
+    return this.usedBetween(pool, this.accountWindow(pool).from);
+  }
 
-    // max(id): a same-second tie goes to the later call, so switch_account's account is the active one.
+  // max(id): a same-second tie goes to the later call, so switch_account's account is the active one.
+  private usedBetween(pool: Pool, from: number, to = Number.MAX_SAFE_INTEGER): { c: string; last: number }[] {
     return this.deps.db.prepare(`SELECT customer_id c, max(at) last FROM tool_calls
-        WHERE user_id = ? AND ok = 1 AND customer_id IS NOT NULL AND customer_id NOT IN (?, ?, ?, ?, ?) AND (customer_id LIKE 'mc:%') = ? AND at >= ?
+        WHERE user_id = ? AND ok = 1 AND customer_id IS NOT NULL AND customer_id NOT IN (?, ?, ?, ?, ?) AND (customer_id LIKE 'mc:%') = ? AND at >= ? AND at < ?
           AND tool NOT IN (${UNGATED.map(() => "?").join(", ")})
         GROUP BY customer_id ORDER BY last DESC, max(id) DESC, c`)
       .all(this.user.id, DEMO_CID, GA_TARGET, SC_TARGET, GTM_TARGET, `mc:${DEMO_MERCHANT}`, pool === "mc" ? 1 : 0,
-        Math.max(now() - ACCOUNT_WINDOW_DAYS * 86400, this.user.plan_reset_at ?? 0), ...UNGATED) as { c: string; last: number }[];
+        from, to, ...UNGATED) as { c: string; last: number }[];
+  }
+
+  /**
+   * Where the plan's account window starts. Normally ACCOUNT_WINDOW_DAYS ago (or plan_reset_at). After a paid plan ends
+   * (billing.ts sets paid_ended_at) with more accounts used on it than Free covers, it starts at the downgrade instead, so
+   * the user picks which account Free keeps (noticeChoice), not whichever their AI touched last; before this the rest
+   * stayed locked until every one aged out (operator, 2026-12-20, ahead of trial codes for agencies). Only the account
+   * window: the change cap still counts changes made while paid (capCounted, operator 2026-12-13).
+   * `afterPaid` is set while that restart applies.
+   */
+  accountWindow(pool: Pool = "ads"): { from: number; afterPaid: number | null } {
+    const from = Math.max(now() - ACCOUNT_WINDOW_DAYS * 86400, this.user.plan_reset_at ?? 0);
+    if (this.isPro) return { from, afterPaid: null };
+    // Read fresh: the billing sweep sets it while a session is open.
+    const ended = (this.deps.db.prepare("SELECT paid_ended_at FROM users WHERE id = ?").get(this.user.id) as { paid_ended_at: number | null } | undefined)?.paid_ended_at;
+    if (!ended || ended <= from) return { from, afterPaid: null };
+    return this.usedBetween(pool, from, ended).length > this.accountLimit ? { from: ended, afterPaid: ended } : { from, afterPaid: null };
+  }
+
+  /** A sentence for the choice notices while accountWindow restarts after a paid plan, else "". */
+  afterPaidNote(pool: Pool = "ads"): string {
+    const at = this.accountWindow(pool).afterPaid;
+    return at ? `The paid plan ended on ${new Date(at * 1000).toISOString().slice(0, 10)}, so the user picks which account the Free plan keeps; none is taken yet. ` : "";
   }
 
   /**
@@ -434,7 +460,7 @@ export class UserSession {
    * running count as used now. A full plan takes no new account: there is no switch (removed 2026-11-06; in the
    * three weeks it existed, three Free users spent one, and two of them needed a reset by hand afterwards). The first
    * pick is asked for up front (noticeChoice), and another account opens once one has gone ACCOUNT_WINDOW_DAYS unused.
-   * Over the limit (a Pro who cancelled), the least recently used stay locked until they age out.
+   * A paid plan that ended over the limit restarts the window at the downgrade, so the user picks again (accountWindow).
    * `opensOn` is when a slot (and so a locked account) opens up.
    */
   planState(managers: Set<string>, pool: Pool = "ads") {
@@ -559,7 +585,7 @@ export class UserSession {
     const n = this.accountLimit, one = n === 1;
     const previews = accounts.filter((a) => this.previewOpen(a.customerId)).map((a) => a.customerId);
     throw new SwitchNotice(`${ACCOUNT_CHOICE_PREFIX} this plan covers ${n} Google Ads account${one ? "" : "s"} at a time and this login has `
-      + `${accounts.length}. The first ${one ? "account" : "accounts"} used become${one ? "s" : ""} the plan's, so nothing has been used yet. `
+      + `${accounts.length}. ${this.afterPaidNote() || `The first ${one ? "account" : "accounts"} used become${one ? "s" : ""} the plan's, so nothing has been used yet. `}`
       + `Nothing failed, and the customer_id is fine (with or without dashes). Ask the user which to work on; then call `
       + `${this.tool("switch_account")} with that customer_id, then this tool again.`
       + (previews.length ? ` If the user wants to compare first, account_overview gives a read-only preview of an account without taking it, `
@@ -576,7 +602,7 @@ export class UserSession {
   private noticeMerchantChoice(accounts: MerchantAccount[]): never {
     const n = this.accountLimit, one = n === 1;
     throw new SwitchNotice(`${ACCOUNT_CHOICE_PREFIX} this plan covers ${n} Merchant Center account${one ? "" : "s"} at a time and this login has `
-      + `${accounts.length}. The first ${one ? "account" : "accounts"} used become${one ? "s" : ""} the plan's, so nothing has been used yet. `
+      + `${accounts.length}. ${this.afterPaidNote("mc") || `The first ${one ? "account" : "accounts"} used become${one ? "s" : ""} the plan's, so nothing has been used yet. `}`
       + `Ask the user which to work on; then call ${this.tool("switch_account")} with mc:<that account_id>, then this tool again.`,
       { status: "account_choice_needed", plan: this.planName, accounts_included: n,
         accounts: accounts.map((a) => ({ customer_id: `mc:${a.account_id}`, account_id: a.account_id, name: a.name })),

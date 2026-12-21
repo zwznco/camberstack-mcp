@@ -22,7 +22,7 @@ import { adsReport, campaignDetails, conversionTracking, keywordsReport, searchT
 import { nextStep } from "./unreadable.js";
 
 const SERVER_NAME = "camberstack";
-export const SERVER_VERSION = "0.59.3";
+export const SERVER_VERSION = "0.60.0";
 
 const INSTRUCTIONS = `Camberstack connects the user's Google Ads account.
 Start with list_accounts. With several accounts (an agency's clients, or several brands), accounts_health checks every one at once for what needs attention, without using any of the plan's accounts. Answer the user's questions with account_overview, campaign_details, conversion_tracking, search_terms_report, ads_report and keywords_report; performance_trend (Plus and above) for what changed lately and why; run_gaql (read-only) for anything they don't cover. To change something: propose_changes → show the user the summary and ask for approval → apply_changes.
@@ -337,7 +337,7 @@ export function buildServer(session: () => UserSession, log: (c: ToolCall) => vo
       // given whichever the AI overviewed first (2026-10-23). With more accounts than the plan has room for, ask first.
       ...(!st.full && accounts.filter((a) => counted(a) && !st.used.includes(a.customerId)).length > s.accountLimit - st.used.length ? { plan: {
         plan: s.planName, accounts_included: s.accountLimit, active_accounts: st.active,
-        choosing: `This plan covers ${s.accountLimit} Google Ads account${s.accountLimit === 1 ? "" : "s"} at a time, and the first `
+        choosing: `${s.afterPaidNote()}This plan covers ${s.accountLimit} Google Ads account${s.accountLimit === 1 ? "" : "s"} at a time, and the first `
           + `${s.accountLimit === 1 ? "account" : "accounts"} a tool is used on become${s.accountLimit === 1 ? "s" : ""} the plan's `
           + `(after that, no switching until one has gone ${ACCOUNT_WINDOW_DAYS} days unused). This login has more, so ask the user which to work on before `
           + "calling any tool with a customer_id, and don't survey several on your own. If the user wants to compare before choosing, "

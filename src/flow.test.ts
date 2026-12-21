@@ -1591,7 +1591,7 @@ describe("OAuth + MCP end to end", () => {
     }
   });
 
-  it("has no account switch: a full plan refuses another account, and keeps the most recent after a downgrade", async () => {
+  it("has no account switch: a full plan refuses another account, and asks which to keep after a paid plan ends", async () => {
     const uid = (db.prepare("SELECT id FROM users WHERE email = 'owner@example.com'").get() as { id: string }).id;
     // An account this login can't reach: switch_account takes nothing, and a read fails on Google, not on the plan.
     const unreachable = await call(token, "switch_account", { customer_id: "222-333-4444" });
@@ -1639,6 +1639,9 @@ describe("OAuth + MCP end to end", () => {
     const saved = db.prepare("SELECT * FROM tool_calls WHERE user_id = ? AND customer_id IS NOT NULL").all(uid);
     db.prepare("DELETE FROM tool_calls WHERE user_id = ? AND customer_id IS NOT NULL").run(uid);
     const t = Math.floor(Date.now() / 1000);
+    // No downgrade on record (an earlier test may have left one): a Pro's own window, still on Free.
+    const endedBefore = (db.prepare("SELECT paid_ended_at FROM users WHERE id = ?").get(uid) as { paid_ended_at: number | null }).paid_ended_at;
+    db.prepare("UPDATE users SET paid_ended_at = NULL WHERE id = ?").run(uid);
     const use = db.prepare("INSERT INTO tool_calls (at, user_id, tool, customer_id, ok, ms, bytes) VALUES (?, ?, 'account_overview', ?, 1, 1, 1)");
     use.run(t - 10 * 86400, uid, "1112223333");
     use.run(t - 3 * 86400, uid, "3334445555");
@@ -1659,6 +1662,28 @@ describe("OAuth + MCP end to end", () => {
       expect(list.plan).toMatchObject({ plan: "free", accounts_included: 1, active_accounts: ["2223334444"] });
       expect(list.plan.switching).toContain(opens);
 
+      // The login reaches two of the three (list_accounts reads it fresh).
+      ads.search = async (cid: string, q: string) => q.includes("FROM customer_client")
+        ? [...await realSearch(cid, q), { customerClient: { id: "2223334444", descriptiveName: "Beta", currencyCode: "USD", manager: false, level: 1 } }]
+        : realSearch(cid, q);
+      await call(token, "list_accounts");
+      // The paid plan ended with only one account used on it: nothing to pick, the window runs as before.
+      db.prepare("UPDATE users SET paid_ended_at = ? WHERE id = ?").run(t - 5 * 86400, uid);
+      expect((await call(token, "run_gaql", { customer_id: "111-222-3333", query: "SELECT campaign.id FROM campaign" })).text).toContain("Plan limit:");
+      // It ended after three were used (a trial on Agency): Free doesn't keep whichever the AI touched last, the user picks.
+      db.prepare("UPDATE users SET paid_ended_at = ? WHERE id = ?").run(t - 3600, uid);
+      const ask = await call(token, "run_gaql", { customer_id: "111-222-3333", query: "SELECT campaign.id FROM campaign" });
+      expect(ask.json.notice).toContain("Account choice:");
+      expect(ask.json.notice).toContain(`The paid plan ended on ${new Date((t - 3600) * 1000).toISOString().slice(0, 10)}, so the user picks which account the Free plan keeps`);
+      expect(ask.json.notice).not.toContain("nothing has been used yet");
+      expect((await call(token, "list_accounts")).json.plan.choosing).toContain("The paid plan ended on");
+      expect((await call(token, "switch_account", { customer_id: "111-222-3333" })).json).toMatchObject({ switched_to: "1112223333", active_accounts: ["1112223333"] });
+      expect((await call(token, "run_gaql", { customer_id: "111-222-3333", query: "SELECT campaign.id FROM campaign" })).text).not.toContain("Plan limit:");
+      // The pick holds: the account Free kept before is now the locked one.
+      expect((await call(token, "run_gaql", { customer_id: "222-333-4444", query: "SELECT campaign.id FROM campaign" })).text).toContain("Plan limit:");
+      ads.search = realSearch;
+      db.prepare("UPDATE users SET paid_ended_at = NULL WHERE id = ?").run(uid);
+
       // A reset by hand: usage before plan_reset_at no longer counts, so the locked account is the only one in use.
       db.prepare("UPDATE users SET plan_reset_at = ? WHERE id = ?").run(t, uid);
       const back = await call(token, "account_overview", { customer_id: "111-222-3333", days: 30 });
@@ -1669,7 +1694,7 @@ describe("OAuth + MCP end to end", () => {
       expect((await call(token, "account_overview", { customer_id: "222-333-4444", days: 30 })).text).toContain("Plan limit:");
     } finally {
       ads.search = realSearch;
-      db.prepare("UPDATE users SET plan_reset_at = NULL WHERE id = ?").run(uid);
+      db.prepare("UPDATE users SET plan_reset_at = NULL, paid_ended_at = ? WHERE id = ?").run(endedBefore, uid);
       db.prepare("DELETE FROM tool_calls WHERE user_id = ? AND customer_id IS NOT NULL").run(uid);
       // OR REPLACE: rows logged in the try reuse freed ids (no AUTOINCREMENT).
       const put = db.prepare("INSERT OR REPLACE INTO tool_calls (id, at, user_id, client_id, tool, customer_id, ok, error, ms, bytes) VALUES (@id, @at, @user_id, @client_id, @tool, @customer_id, @ok, @error, @ms, @bytes)");
