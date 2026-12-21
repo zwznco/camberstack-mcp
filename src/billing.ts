@@ -33,6 +33,8 @@ export interface BillingDeps {
   fetch?: typeof fetch;
   /** Told once per new subscription (adconversions.ts reports it for a user who came from a ChatGPT ad; paid-alert.ts mails the operator). */
   onPaid?: (userId: string, plan: Plan, subId: string) => void;
+  /** A $0 checkout (a free first month): the plan started, nothing paid yet. The operator alert only; no ad conversion. */
+  onTrial?: (userId: string, plan: Plan, subId: string) => void;
   /** Told once when a renewing subscription is set to cancel at period end (paid-alert.ts mails the operator). */
   onCancel?: (userId: string, plan: Plan, endsAt: number | null) => void;
   /** Told once when the sweep sees a move between paid plans (the billing portal; paid-alert.ts mails the operator). */
@@ -137,17 +139,37 @@ export class Billing {
     if (newly) try { this.d.onCancel?.(userId, was!.plan, p.end); } catch { /* an alert must not break the sweep */ }
   }
 
+  /** The first real payment on a subscription: one paid event (its id in src), and onPaid (ad conversion, operator alert). */
+  private recordPaid(userId: string, plan: Plan, subId: string): void {
+    if (this.d.db.prepare("SELECT 1 FROM plan_events WHERE user_id = ? AND kind = 'paid' AND src = ?").get(userId, subId)) return;
+    this.track(userId, "paid", subId);
+    try { this.d.onPaid?.(userId, plan, subId); } catch { /* reporting must not break a payment */ }
+  }
+
+  /**
+   * A free first month that renewed into a paid one: the subscription is active (its invoice paid; past_due doesn't count)
+   * and its period now ends past the free one. Then it's paid: recordPaid, once per subscription.
+   */
+  private convertTrial(userId: string, plan: Plan, subId: string, sub: any): void {
+    const t = (this.d.db.prepare("SELECT trial_end FROM users WHERE id = ?").get(userId) as { trial_end: number | null } | undefined)?.trial_end;
+    const end = this.period(sub).end;
+    if (t && sub.status === "active" && end && end > t + 86400) this.recordPaid(userId, plan, subId);
+  }
+
   /** Apply a completed Checkout Session, on the plan its live subscription pays for. Idempotent; returns the user it upgraded. */
   private settle(session: any, sub: any): string | null {
     if (session?.status !== "complete" || session?.metadata?.app !== APP || !session.client_reference_id) return null;
+    // A $0 checkout is a free first month (a 100%-off code): the plan starts, but nothing has been paid yet. Its paid event and
+    // ad conversion wait for the first real invoice (sweep → convertTrial), and revenue counts leave it out until then.
+    const trial = session.amount_total === 0;
     const r = this.d.db.prepare("UPDATE users SET plan = ?, stripe_customer = ?, stripe_sub = ? WHERE id = ?")
       .run(this.planOf(sub), String(session.customer ?? ""), String(session.subscription ?? ""), session.client_reference_id);
-    // Settling repeats (the sweep, a reload of /upgraded): one paid event per subscription, its id in src.
-    if (r.changes && session.subscription && !this.d.db.prepare("SELECT 1 FROM plan_events WHERE user_id = ? AND kind = 'paid' AND src = ?")
-      .get(session.client_reference_id, String(session.subscription))) {
-      this.track(session.client_reference_id, "paid", String(session.subscription));
-      try { this.d.onPaid?.(session.client_reference_id, this.planOf(sub), String(session.subscription)); } catch { /* reporting must not break a payment */ }
+    if (r.changes && trial) {
+      const first = this.d.db.prepare("UPDATE users SET trial_end = ? WHERE id = ? AND trial_end IS NULL").run(this.period(sub).end, session.client_reference_id);
+      if (first.changes) try { this.d.onTrial?.(session.client_reference_id, this.planOf(sub), String(session.subscription)); } catch { /* an alert must not break a checkout */ }
     }
+    // Settling repeats (the sweep, a reload of /upgraded): one paid event per subscription, its id in src.
+    if (r.changes && !trial && session.subscription) this.recordPaid(session.client_reference_id, this.planOf(sub), String(session.subscription));
     if (r.changes) this.savePeriod(session.client_reference_id, sub);
     return r.changes ? session.client_reference_id : null;
   }
@@ -208,7 +230,7 @@ export class Billing {
       }
       if (plan !== p.plan) this.d.db.prepare(`UPDATE users SET plan = ?${plan === "free" ? ", paid_ended_at = ?" : ""} WHERE id = ?`)
         .run(...(plan === "free" ? [plan, now(), p.id] : [plan, p.id]));
-      if (plan !== "free") this.savePeriod(p.id, sub);
+      if (plan !== "free") { this.savePeriod(p.id, sub); this.convertTrial(p.id, plan, p.stripe_sub, sub); }
     }
   }
 

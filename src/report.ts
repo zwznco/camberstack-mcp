@@ -36,6 +36,11 @@ const client = `${appName("c.client_id")} || CASE WHEN c.entry = 'analytics' THE
  * alone isn't paying either. `u` is the users alias.
  */
 const PAYING = payingSql("u.");
+/**
+ * PAYING minus a free first month still running (users.trial_end, a $0 checkout): what revenue counts (Paying, MRR, paid by
+ * cohort and app). PAYING stays "has a live subscription", which is what the plan and the trial list read.
+ */
+const payingNow = (t: number) => `(${PAYING} AND coalesce(u.trial_end, 0) <= ${Math.floor(t)})`;
 /** The changes in applied proposal `p`, as the change cap counts them (session.ts capCounted): every one but a Tag Manager
  *  publish, and an approval before CHANGES_COUNTED_FROM once. */
 const CHANGES_IN = `(SELECT CASE WHEN p.applied_at < ${CHANGES_COUNTED_FROM} THEN min(count(*), 1) ELSE count(*) END
@@ -168,6 +173,7 @@ export function buildReport(db: DB, o: ReportOptions) {
   const U = `(SELECT * FROM users WHERE lower(email) NOT IN (${ex.map(() => "?").join(",") || "''"}))`;
   const q = <T>(sql: string, ...p: unknown[]) => db.prepare(sql.replaceAll("{U}", U)).all(...bind(sql, ex, p)) as T[];
   const n = (sql: string, ...p: unknown[]) => (q<{ n: number }>(sql, ...p)[0]?.n ?? 0);
+  const PAID = payingNow(now());
 
   const stage = (from: number) => ({
     connected:    n("SELECT count(*) n FROM {U} u WHERE created_at >= ?", from),
@@ -177,7 +183,7 @@ export function buildReport(db: DB, o: ReportOptions) {
     used_real:    n(`SELECT count(DISTINCT c.user_id) n FROM tool_calls c JOIN {U} u ON u.id = c.user_id WHERE u.created_at >= ? AND c.ok = 1 AND c.customer_id IS NOT NULL AND c.customer_id != '${DEMO_CID}'`, from),
     proposed:     n(`SELECT count(DISTINCT p.user_id) n FROM proposals p JOIN {U} u ON u.id = p.user_id WHERE u.created_at >= ? AND p.customer_id != '${DEMO_CID}'`, from),
     applied:      n(`SELECT count(DISTINCT p.user_id) n FROM proposals p JOIN {U} u ON u.id = p.user_id WHERE u.created_at >= ? AND p.status = 'applied' AND p.customer_id != '${DEMO_CID}'`, from),
-    paid:         n(`SELECT count(*) n FROM {U} u WHERE created_at >= ? AND ${PAYING}`, from),
+    paid:         n(`SELECT count(*) n FROM {U} u WHERE created_at >= ? AND ${PAID}`, from),
     disconnected: n("SELECT count(*) n FROM {U} u WHERE created_at >= ? AND enc_refresh IS NULL", from),
   });
 
@@ -196,9 +202,9 @@ export function buildReport(db: DB, o: ReportOptions) {
      * first, each with what followed: paid since (a 'paid' plan event after the note: the code, or a full-price checkout), paying
      * now, cancelling, and their use since. Every one, whatever the window: there are few, and month 2 is what scores them.
      */
-    trials: q<{ id: string; email: string; kind: string; sent_at: number; plan: string; paying: number; cancelling: number; period_end: number | null;
+    trials: q<{ id: string; email: string; kind: string; sent_at: number; plan: string; paying: number; free_month: number; cancelling: number; period_end: number | null;
         paid_at: number | null; clicks: number; calls: number; days: number; last_seen_at: number | null }>(
-      `SELECT u.id, u.email, substr(e.kind, 10) kind, e.sent_at, u.plan, ${PAYING} paying, coalesce(u.sub_cancel_at_end, 0) cancelling,
+      `SELECT u.id, u.email, substr(e.kind, 10) kind, e.sent_at, u.plan, ${PAYING} paying, (${PAYING} AND NOT ${PAID}) free_month, coalesce(u.sub_cancel_at_end, 0) cancelling,
          u.sub_period_end period_end, u.last_seen_at,
          (SELECT min(p.at) FROM plan_events p WHERE p.user_id = u.id AND p.kind = 'paid' AND p.at > e.sent_at) paid_at,
          (SELECT count(*) FROM plan_events p WHERE p.user_id = u.id AND p.kind IN ('upgrade_click', 'plans_view') AND p.at > e.sent_at) clicks,
@@ -206,7 +212,9 @@ export function buildReport(db: DB, o: ReportOptions) {
          (SELECT count(DISTINCT date(c.at, 'unixepoch')) FROM tool_calls c WHERE c.user_id = u.id AND c.at > e.sent_at) days
        FROM email_log e JOIN {U} u ON u.id = e.user_id WHERE e.kind LIKE 'outreach:%trial' ORDER BY e.sent_at DESC`),
     // Paying customers, counted here rather than from `users` (capped at 200), and by plan for MRR.
-    paying: n(`SELECT count(*) n FROM {U} u WHERE ${PAYING}`),
+    paying: n(`SELECT count(*) n FROM {U} u WHERE ${PAID}`),
+    /** On a free first month right now: a live subscription with nothing paid yet (left out of paying and MRR). */
+    freeMonth: n(`SELECT count(*) n FROM {U} u WHERE ${PAYING} AND NOT ${PAID}`),
     /** Subscriptions that ended (billing.ts sets paid_ended_at when Stripe drops a plan to Free) and aren't paying again. */
     cancelled: q<{ n: number; in_window: number }>(
       `SELECT count(*) n, coalesce(sum(u.paid_ended_at >= ?), 0) in_window FROM {U} u WHERE u.paid_ended_at IS NOT NULL AND NOT (${PAYING})`, since)[0]!,
@@ -226,13 +234,13 @@ export function buildReport(db: DB, o: ReportOptions) {
          AND (EXISTS (SELECT 1 FROM tool_calls c WHERE c.user_id = u.id AND c.tool = 'billing' AND c.at >= ?)
            OR EXISTS (SELECT 1 FROM plan_events p WHERE p.user_id = u.id AND p.kind IN ('plans_view', 'upgrade_click') AND p.at >= ?))
        ORDER BY last DESC`, since, since, since, since, since, since),
-    payingByPlan: q<{ plan: string; n: number }>(`SELECT u.plan, count(*) n FROM {U} u WHERE ${PAYING} GROUP BY 1 ORDER BY 1`),
+    payingByPlan: q<{ plan: string; n: number }>(`SELECT u.plan, count(*) n FROM {U} u WHERE ${PAID} GROUP BY 1 ORDER BY 1`),
     // Counted on its own: summing `errors` would stop at its 15 groups and undercount wide windows.
     errorsInWindow: n("SELECT count(*) n FROM tool_calls c JOIN {U} u ON u.id = c.user_id WHERE c.at >= ? AND c.ok = 0", since),
     users: q<{ id: string; email: string; plan: string; created_at: number; last_seen_at: number | null; connected: number;
                google_scopes: string | null; paying: number; calls: number; errors: number; plan_reset_at: number | null; client: string | null;
                used_accounts: number; ads_accounts: number | null; ads_managers: number | null;
-               sub_period_end: number | null; sub_cancel_at_end: number | null }>(
+               sub_period_end: number | null; sub_cancel_at_end: number | null; free_month: number }>(
       `SELECT u.id, u.email, u.plan, u.created_at, u.last_seen_at, u.enc_refresh IS NOT NULL connected, u.google_scopes,
          ${PAYING} paying,
          (SELECT count(*) FROM tool_calls c WHERE c.user_id = u.id) calls,
@@ -241,6 +249,7 @@ export function buildReport(db: DB, o: ReportOptions) {
          -- Used as the plan counts it (session.ts usage): an account a call was stopped on, like a switch notice, isn't used.
          (SELECT count(DISTINCT customer_id) FROM tool_calls c WHERE c.user_id = u.id AND c.ok = 1 AND c.customer_id IS NOT NULL
             AND ${ON_ADS}) used_accounts, u.ads_accounts, u.ads_managers, u.sub_period_end, u.sub_cancel_at_end,
+         (${PAYING} AND NOT ${PAID}) free_month,
          (SELECT ${client} FROM tool_calls c LEFT JOIN clients cl ON cl.client_id = c.client_id
             WHERE c.user_id = u.id ORDER BY c.at DESC LIMIT 1) client
        FROM {U} u ORDER BY coalesce(u.last_seen_at, u.created_at) DESC LIMIT 200`)
@@ -286,7 +295,7 @@ export function buildReport(db: DB, o: ReportOptions) {
          sum(u.created_at >= ?) in_window,
          sum(EXISTS (SELECT 1 FROM tool_calls c WHERE c.user_id = u.id AND c.ok = 1 AND c.customer_id IS NOT NULL AND c.customer_id != '${DEMO_CID}')) used_real,
          sum(EXISTS (SELECT 1 FROM proposals p WHERE p.user_id = u.id AND p.status = 'applied' AND p.customer_id != '${DEMO_CID}')) applied,
-         sum(${PAYING}) paying
+         sum(${PAID}) paying
        FROM {U} u GROUP BY 1 ORDER BY app IS NULL, connected DESC`, since)),
     /** Connected users holding each Google service (as last reported by Google; NULL scopes = not seen yet). */
     permissions: Object.fromEntries(Object.entries(SCOPE_LABELS).map(([scope, label]) => [label,
@@ -418,7 +427,7 @@ function retention(q: Q) {
   const monday = (col: string) => `(${col} - ${col} % 86400 - ((${col} / 86400 + 3) % 7) * 86400)`;
   const since = t - (t % 86400) - ((Math.floor(t / 86400) + 3) % 7) * 86400 - (RETENTION_WEEKS - 1) * 7 * 86400;
   const sizes = q<{ start: number; users: number; first: number; last: number; paid: number; appliers: number }>(
-    `SELECT ${monday("u.created_at")} start, count(*) users, min(u.created_at) first, max(u.created_at) last, sum(${PAYING}) paid,
+    `SELECT ${monday("u.created_at")} start, count(*) users, min(u.created_at) first, max(u.created_at) last, sum(${payingNow(t)}) paid,
        sum(EXISTS (SELECT 1 FROM proposals p WHERE p.user_id = u.id AND p.status = 'applied' AND p.customer_id != '${DEMO_CID}')) appliers
      FROM {U} u WHERE u.created_at >= ? GROUP BY 1 ORDER BY 1 DESC`, since);
   const applied = q<{ start: number; wk: number; users: number }>(

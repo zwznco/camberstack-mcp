@@ -24,7 +24,7 @@ export interface PaidAlertDeps {
 
 const price = (p: Plan) => planPrice(p);
 
-export function renderPaid(d: Pick<PaidAlertDeps, "db" | "adminUrl">, userId: string, plan: Plan, t = now()) {
+export function renderPaid(d: Pick<PaidAlertDeps, "db" | "adminUrl">, userId: string, plan: Plan, t = now(), trial = false) {
   const u = d.db.prepare("SELECT email, created_at FROM users WHERE id = ?").get(userId) as { email: string; created_at: number } | undefined;
   const email = u?.email ?? userId;
   const app = (d.db.prepare(`SELECT json_extract(cl.info, '$.client_name') app FROM tool_calls c JOIN clients cl ON cl.client_id = c.client_id
@@ -39,9 +39,11 @@ export function renderPaid(d: Pick<PaidAlertDeps, "db" | "adminUrl">, userId: st
     ...(click ? [["Upgrade link from", click] as [string, string]] : []),
   ];
   const link = d.adminUrl ? `${d.adminUrl}/users/${encodeURIComponent(userId)}` : "";
-  const subject = `New ${planLabel(plan)} subscriber: ${email}`;
-  const text = [`${email} subscribed to Camberstack ${planLabel(plan)}.`, "", ...lines.map(([k, v]) => `${k}: ${v}`), ...(link ? ["", link] : [])].join("\n");
-  const html = `<p><strong>${esc(email)}</strong> subscribed to Camberstack ${esc(planLabel(plan))}.</p>
+  // A free first month (a 100%-off code): said so, since nothing was paid. The paid alert follows if it renews.
+  const what = trial ? `started a free month of Camberstack ${planLabel(plan)} (first invoice $0; paid if it renews)` : `subscribed to Camberstack ${planLabel(plan)}`;
+  const subject = trial ? `New ${planLabel(plan)} free month: ${email}` : `New ${planLabel(plan)} subscriber: ${email}`;
+  const text = [`${email} ${what}.`, "", ...lines.map(([k, v]) => `${k}: ${v}`), ...(link ? ["", link] : [])].join("\n");
+  const html = `<p><strong>${esc(email)}</strong> ${esc(what)}.</p>
 <table>${lines.map(([k, v]) => `<tr><td style="padding-right:12px;color:#666">${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>
 ${link ? `<p><a href="${esc(link)}">Open in admin</a></p>` : ""}`;
   return { subject, text, html, email };
@@ -89,12 +91,12 @@ export async function notifySwitched(d: PaidAlertDeps, userId: string, from: Pla
   }
 }
 
-export async function notifyPaid(d: PaidAlertDeps, userId: string, plan: Plan, subId: string): Promise<void> {
+export async function notifyPaid(d: PaidAlertDeps, userId: string, plan: Plan, subId: string, trial = false): Promise<void> {
   try {
-    const m = renderPaid(d, userId, plan);
+    const m = renderPaid(d, userId, plan, now(), trial);
     if (d.internalEmails.has(m.email.toLowerCase())) return;
     if (!d.mail) { console.log(`paid alert (mail off): ${m.subject}`); return; }
-    await sendMail(d.mail.apiKey, { from: d.mail.from, to: [d.to], subject: m.subject, text: m.text, html: m.html }, d.fetch, `paid:${subId}`);
+    await sendMail(d.mail.apiKey, { from: d.mail.from, to: [d.to], subject: m.subject, text: m.text, html: m.html }, d.fetch, `${trial ? "trial" : "paid"}:${subId}`);
   } catch (e) {
     console.error(`paid alert: ${(e as Error).message}`);
   }

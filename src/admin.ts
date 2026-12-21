@@ -674,13 +674,14 @@ function revenuePage(v: View): string {
   const r = v.report;
   // Complimentary plans (paid plan, no live subscription) are left out: this tab is revenue.
   // Soonest renewal first; one not read from Stripe yet (before the first sweep) last.
-  const pros = r.users.filter((u) => u.plan !== "free" && u.paying)
+  const pros = r.users.filter((u) => u.plan !== "free" && u.paying && !u.free_month)
     .sort((a, b) => (a.sub_period_end ?? Infinity) - (b.sub_period_end ?? Infinity));
   const paying = r.paying;
   return `<div class="stats">
 ${stat("Paying", num(paying))}
 ${stat("MRR", `$${mrr(r)}`, byPlan(r) || "no paid plans")}
 ${stat("Cancelled", bad(r.cancelled.n), `${num(r.cancelled.in_window)} ${lastW(v.days)}`)}
+${stat("Free month", num(r.freeMonth), "first invoice $0; not in Paying or MRR until it renews")}
 </div>
 ${card("Paying", table(["user", "plan", "renews", "signed up", "last seen", ["calls", "r"]], pros.map((u) => [userLink(v, u.id, u.email), planBadge(u.plan, u.paying),
     renews(u.sub_period_end, Boolean(u.sub_cancel_at_end)), when(u.created_at), when(u.last_seen_at), num(u.calls)]), "No paying users yet."),
@@ -690,7 +691,8 @@ ${card("By app", table(["app", ["users", "r"], [`new · ${lastW(v.days)}`, "r"],
     "<small>the app each user signed up through; each ChatGPT listing is its own row</small>")}
 ${card("Trials", table(["user", "trial", "sent", "result", ["used since", "r"], "last seen"], r.trials.map((t) => [userLink(v, t.id, t.email),
     `<code>${esc(t.kind)}</code>`, when(t.sent_at),
-    t.paying ? `${planBadge(t.plan, true)} ${t.cancelling ? `<span class="bad">cancelling</span> · ends ${date(t.period_end ?? 0).slice(0, 10)}` : `renews ${date(t.period_end ?? 0).slice(0, 10)}`}`
+    t.paying && t.free_month ? `${planBadge(t.plan, true)} free month · ${t.cancelling ? `<span class="bad">cancelling</span>, ends` : "renews"} ${date(t.period_end ?? 0).slice(0, 10)}`
+      : t.paying ? `${planBadge(t.plan, true)} paid · ${t.cancelling ? `<span class="bad">cancelling</span> · ends ${date(t.period_end ?? 0).slice(0, 10)}` : `renews ${date(t.period_end ?? 0).slice(0, 10)}`}`
       : t.paid_at ? `<span class="bad">paid ${date(t.paid_at).slice(0, 10)}, ended</span>`
       : t.clicks ? `not redeemed · ${plural(t.clicks, "plan view")}` : `<span class="dim">not redeemed</span>`,
     `${plural(t.days, "day")} · ${num(t.calls)} calls`, when(t.last_seen_at)]), "No trial notes sent yet."),

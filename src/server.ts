@@ -89,6 +89,7 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
     adConversions.paid(id, plan);
     void notifyPaid(alertDeps, id, plan, subId);
   },
+    onTrial: (id, plan, subId) => { void notifyPaid(alertDeps, id, plan, subId, true); },
     onCancel: (id, plan, endsAt) => { void notifyCancelled(alertDeps, id, plan, endsAt); },
     onSwitch: (id, from, to) => { void notifySwitched(alertDeps, id, from, to); },
     signingKey: deriveKey(cfg.encryptionKey, "billing-links") });

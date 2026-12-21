@@ -38,7 +38,9 @@ describe("Agency plan billing", () => {
   const stripe = fakeStripe();
   const paidCalls: [string, string][] = [];
   const switchCalls: string[] = [];
-  const billing = new Billing({ db, baseUrl: "http://x", signingKey: Buffer.alloc(32, 1), fetch: stripe.f, onPaid: (id, p) => { paidCalls.push([id, p]); }, onSwitch: (id, from, to) => { switchCalls.push(`${id}:${from}>${to}`); },
+  const trialCalls: [string, string][] = [];
+  const billing = new Billing({ db, baseUrl: "http://x", signingKey: Buffer.alloc(32, 1), fetch: stripe.f, onPaid: (id, p) => { paidCalls.push([id, p]); },
+    onTrial: (id, p) => { trialCalls.push([id, p]); }, onSwitch: (id, from, to) => { switchCalls.push(`${id}:${from}>${to}`); },
     stripe: { secretKey: "sk", proPriceId: PRO, agencyPriceId: AGENCY, plusPriceId: "price_plus" } });
   let base = "";
   let server: ReturnType<ReturnType<typeof express>["listen"]>;
@@ -131,6 +133,32 @@ describe("Agency plan billing", () => {
     const t = new URL(billing.plansLink("f")).searchParams.get("t");
     expect(billing.verify("plans", t)).toBe("f");
     expect(billing.verify("upgrade", t)).toBeNull();
+  });
+
+  it("a $0 checkout (a free-month code) starts the plan as a free month: no paid event or onPaid until a real invoice renews it", async () => {
+    const paidEvents = (id: string) => (db.prepare("SELECT count(*) n FROM plan_events WHERE user_id = ? AND kind = 'paid'").get(id) as { n: number }).n;
+    const trialEnd = (id: string) => (db.prepare("SELECT trial_end t FROM users WHERE id = ?").get(id) as { t: number | null }).t;
+    user("tr");
+    stripe.subs.set("sub_tr", { status: "active", price: "price_plus", end: 1_800_000_000 });
+    stripe.sessions.set("cs_tr", { id: "cs_tr", status: "complete", amount_total: 0, metadata: { app: "camberstack-mcp" }, client_reference_id: "tr", customer: "cus_tr", subscription: "sub_tr" });
+    expect(await (await visit(`${base}/upgraded?session_id=cs_tr`)).text()).toContain("you're on Camberstack Plus");
+    await visit(`${base}/upgraded?session_id=cs_tr`);  // a reload
+    expect(plan("tr")).toBe("plus");
+    expect(trialEnd("tr")).toBe(1_800_000_000);
+    expect(trialCalls).toEqual([["tr", "plus"]]);
+    expect(paidEvents("tr")).toBe(0);
+    expect(paidCalls.filter(([id]) => id === "tr")).toEqual([]);
+    // The sweep before it renews, and one where the renewal invoice failed (past_due), still aren't paid.
+    await billing.sweep();
+    stripe.subs.set("sub_tr", { status: "past_due", price: "price_plus", end: 1_802_592_000 });
+    await billing.sweep();
+    expect(paidEvents("tr")).toBe(0);
+    // Renewed and paid: the paid event and onPaid, once.
+    stripe.subs.set("sub_tr", { status: "active", price: "price_plus", end: 1_802_592_000 });
+    await billing.sweep(); await billing.sweep();
+    expect(paidEvents("tr")).toBe(1);
+    expect(paidCalls.filter(([id]) => id === "tr")).toEqual([["tr", "plus"]]);
+    expect(trialCalls).toEqual([["tr", "plus"]]);
   });
 
   it("records when each subscription renews, and whether it's set to end then, from either Stripe API shape", async () => {

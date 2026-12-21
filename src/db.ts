@@ -299,6 +299,9 @@ export function openDb(dataDir: string): DB {
   if (!cols.has("plan_reset_at")) db.exec("ALTER TABLE users ADD COLUMN plan_reset_at INTEGER");
   // When their paid plan last ended (billing.ts sweep): the change cap counts from then (session.ts capCounted). NULL = never.
   if (!cols.has("paid_ended_at")) db.exec("ALTER TABLE users ADD COLUMN paid_ended_at INTEGER");
+  // A subscription whose first invoice was $0 (a free-month code, 2026-12-20): when that free period ends. billing.ts sets it
+  // at checkout and records the paid event only once a real invoice renews it; revenue counts leave it out until then.
+  if (!cols.has("trial_end")) db.exec("ALTER TABLE users ADD COLUMN trial_end INTEGER");
   // Their subscription's current period end, and whether it's set to cancel then, as of the last Stripe read (billing.ts
   // settle + hourly sweep, 2026-11-29): the admin Revenue tab's renewal date. NULL = not read since this was added.
   // When the sweep first saw it set to cancel (it was renewing on the read before): cancel-survey.ts emails then. Cleared if
@@ -426,6 +429,7 @@ export interface UserRow {
   plan_reset_at?: number | null;
   /** When a paid plan last ended (billing.ts sweep); Free's change cap counts from then. */
   paid_ended_at?: number | null;
+  trial_end?: number | null;
   google_scopes?: string | null;
 }
 

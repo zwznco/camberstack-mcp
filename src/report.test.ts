@@ -88,6 +88,19 @@ describe("buildReport", () => {
     expect(buildReport(db, { days: 1, exclude: [] }).trials.find((x) => x.id === "ignored")).toMatchObject({ paying: 0, paid_at: null, clicks: 1 });
   });
 
+  it("leaves a free month out of Paying and MRR until it renews, and shows it in the trial list", () => {
+    const db = seed(), t = now(), D = 86400;  // seed: "paid" is a real Pro subscriber
+    db.prepare("INSERT INTO users (id, google_sub, email, plan, stripe_sub, trial_end, created_at) VALUES ('fm', 'fm', 'fm@x.com', 'plus', 'sub_fm', ?, ?)").run(t + 20 * D, t - 15 * D);
+    db.prepare("INSERT INTO users (id, google_sub, email, plan, stripe_sub, trial_end, created_at) VALUES ('conv', 'cv', 'cv@x.com', 'plus', 'sub_cv', ?, ?)").run(t - 5 * D, t - 40 * D);
+    db.prepare("INSERT INTO email_log (user_id, kind, sent_at) VALUES ('fm', 'outreach:change_limit_trial', ?)").run(t - 12 * D);
+    const r = buildReport(db, { days: 7, exclude: [] });
+    expect(r.paying).toBe(2);  // "paid" and the free month that renewed ("conv"); not "fm"
+    expect(r.freeMonth).toBe(1);
+    expect(r.payingByPlan).toEqual([{ plan: "plus", n: 1 }, { plan: "pro", n: 1 }]);
+    expect(r.users.find((u) => u.id === "fm")).toMatchObject({ paying: 1, free_month: 1 });
+    expect(r.trials).toMatchObject([{ id: "fm", paying: 1, free_month: 1, paid_at: null }]);
+  });
+
   it("lists users who asked about plans in the window only, counting asks and clicks there", () => {
     const db = seed(), t = now(), D = 86400;
     const u = db.prepare("INSERT INTO users (id, google_sub, email, plan, created_at) VALUES (?, ?, ?, 'free', ?)");
