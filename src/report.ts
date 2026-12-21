@@ -191,6 +191,20 @@ export function buildReport(db: DB, o: ReportOptions) {
     // By when the change was applied, whenever the user signed up (the funnel's `applied` is by signup cohort). Real accounts only.
     appliedInWindow: q<{ users: number; changes: number }>(`SELECT count(DISTINCT p.user_id) users, coalesce(sum(${CHANGES_IN}), 0) changes FROM proposals p
         JOIN {U} u ON u.id = p.user_id WHERE p.status = 'applied' AND p.applied_at >= ? AND p.customer_id != '${DEMO_CID}'`, since)[0]!,
+    /**
+     * Free-month trial notes sent by hand (scripts/gaql-reliability run.sh outreach, email_log 'outreach:<kind>_trial'), newest
+     * first, each with what followed: paid since (a 'paid' plan event after the note: the code, or a full-price checkout), paying
+     * now, cancelling, and their use since. Every one, whatever the window: there are few, and month 2 is what scores them.
+     */
+    trials: q<{ id: string; email: string; kind: string; sent_at: number; plan: string; paying: number; cancelling: number; period_end: number | null;
+        paid_at: number | null; clicks: number; calls: number; days: number; last_seen_at: number | null }>(
+      `SELECT u.id, u.email, substr(e.kind, 10) kind, e.sent_at, u.plan, ${PAYING} paying, coalesce(u.sub_cancel_at_end, 0) cancelling,
+         u.sub_period_end period_end, u.last_seen_at,
+         (SELECT min(p.at) FROM plan_events p WHERE p.user_id = u.id AND p.kind = 'paid' AND p.at > e.sent_at) paid_at,
+         (SELECT count(*) FROM plan_events p WHERE p.user_id = u.id AND p.kind IN ('upgrade_click', 'plans_view') AND p.at > e.sent_at) clicks,
+         (SELECT count(*) FROM tool_calls c WHERE c.user_id = u.id AND c.at > e.sent_at) calls,
+         (SELECT count(DISTINCT date(c.at, 'unixepoch')) FROM tool_calls c WHERE c.user_id = u.id AND c.at > e.sent_at) days
+       FROM email_log e JOIN {U} u ON u.id = e.user_id WHERE e.kind LIKE 'outreach:%trial' ORDER BY e.sent_at DESC`),
     // Paying customers, counted here rather than from `users` (capped at 200), and by plan for MRR.
     paying: n(`SELECT count(*) n FROM {U} u WHERE ${PAYING}`),
     /** Subscriptions that ended (billing.ts sets paid_ended_at when Stripe drops a plan to Free) and aren't paying again. */

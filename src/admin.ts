@@ -688,6 +688,13 @@ ${card("Paying", table(["user", "plan", "renews", "signed up", "last seen", ["ca
 ${card("By app", table(["app", ["users", "r"], [`new · ${lastW(v.days)}`, "r"], ["used own data", "r"], ["applied", "r"], ["paying", "r"]],
     r.sources.map((s) => [esc(s.app ?? "unknown"), num(s.connected), num(s.in_window), num(s.used_real), num(s.applied), num(s.paying)])),
     "<small>the app each user signed up through; each ChatGPT listing is its own row</small>")}
+${card("Trials", table(["user", "trial", "sent", "result", ["used since", "r"], "last seen"], r.trials.map((t) => [userLink(v, t.id, t.email),
+    `<code>${esc(t.kind)}</code>`, when(t.sent_at),
+    t.paying ? `${planBadge(t.plan, true)} ${t.cancelling ? `<span class="bad">cancelling</span> · ends ${date(t.period_end ?? 0).slice(0, 10)}` : `renews ${date(t.period_end ?? 0).slice(0, 10)}`}`
+      : t.paid_at ? `<span class="bad">paid ${date(t.paid_at).slice(0, 10)}, ended</span>`
+      : t.clicks ? `not redeemed · ${plural(t.clicks, "plan view")}` : `<span class="dim">not redeemed</span>`,
+    `${plural(t.days, "day")} · ${num(t.calls)} calls`, when(t.last_seen_at)]), "No trial notes sent yet."),
+    "<small>free-month codes sent by hand (run.sh outreach); the test is whether month 2 renews</small>")}
 ${card("Why they cancelled", table(["user", "reason", "note", "answered"], r.cancelReasons.map((c) => [userLink(v, c.id, c.email),
     esc(CANCEL_REASONS[c.reason as CancelReason] ?? c.reason), `<span class="note">${c.note ? esc(c.note) : `<span class="dim">—</span>`}</span>`, when(c.at)]), "No answers yet.", "stack")
     .replaceAll('<td><span class="note">', '<td class="wrap"><span class="note">'),

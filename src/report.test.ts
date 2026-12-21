@@ -70,6 +70,24 @@ describe("buildReport", () => {
     expect(buildReport(seed(), { days: 1, exclude: [] }).errorsInWindow).toBe(2);
   });
 
+  it("lists every trial note with what followed, whatever the window: paid and renewing, cancelling, or not redeemed", () => {
+    const db = seed(), t = now(), D = 86400;
+    const u = db.prepare("INSERT INTO users (id, google_sub, email, plan, stripe_sub, sub_cancel_at_end, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)");
+    u.run("took", "t1", "took@x.com", "plus", "sub_t", 0, t - 90 * D);
+    u.run("leaving", "t2", "leaving@x.com", "plus", "sub_l", 1, t - 90 * D);
+    u.run("ignored", "t3", "ignored@x.com", "free", null, 0, t - 90 * D);
+    const mail = db.prepare("INSERT INTO email_log (user_id, kind, sent_at) VALUES (?, ?, ?)");
+    mail.run("took", "outreach:change_limit_trial", t - 40 * D); mail.run("leaving", "outreach:agency_trial", t - 10 * D);
+    mail.run("ignored", "outreach:change_limit_trial", t - 2 * D); mail.run("ignored", "outreach:plan_limit", t - 1 * D);  // not a trial
+    const ev = db.prepare("INSERT INTO plan_events (user_id, kind, at) VALUES (?, ?, ?)");
+    ev.run("took", "paid", t - 39 * D); ev.run("leaving", "paid", t - 9 * D); ev.run("ignored", "plans_view", t - D);
+    db.prepare("INSERT INTO tool_calls (at, user_id, tool, ok, ms, bytes) VALUES (?, 'took', 'account_overview', 1, 1, 1)").run(t - 3 * D);
+    const r = buildReport(db, { days: 1, exclude: ["ignored@x.com"] });
+    expect(r.trials.map((x) => [x.id, x.kind, x.paying, x.cancelling, Boolean(x.paid_at), x.clicks, x.days])).toEqual([
+      ["leaving", "agency_trial", 1, 1, true, 0, 0], ["took", "change_limit_trial", 1, 0, true, 0, 1]]);  // internal left out
+    expect(buildReport(db, { days: 1, exclude: [] }).trials.find((x) => x.id === "ignored")).toMatchObject({ paying: 0, paid_at: null, clicks: 1 });
+  });
+
   it("lists users who asked about plans in the window only, counting asks and clicks there", () => {
     const db = seed(), t = now(), D = 86400;
     const u = db.prepare("INSERT INTO users (id, google_sub, email, plan, created_at) VALUES (?, ?, ?, 'free', ?)");
