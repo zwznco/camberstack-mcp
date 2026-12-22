@@ -187,6 +187,22 @@ describe("checkGaql against Google's field catalog", () => {
     expect(checkGaql("SELECT campaign.id FROM campaign WHERE campaign.status = PAUSED", cat)).toEqual([]);
     expect(checkGaql("SELECT campaign.id FROM campaign WHERE campaign.status != 'DELETED'", cat)[0]).toContain("'DELETED' isn't a value of campaign.status");
   });
+  it("names the country column a location view has, not campaign, for segments.geo_target_country", () => {
+    const more: Catalog = new Map(cat);
+    const add = (f: FieldMeta) => more.set(f.name, f);
+    add({ name: "segments.geo_target_country", category: "SEGMENT", dataType: "RESOURCE_NAME", selectable: true });
+    for (const r of ["geographic_view", "user_location_view"]) {
+      if (!more.has(r)) add({ name: r, category: "RESOURCE", dataType: "MESSAGE", selectable: false, metrics: ["metrics.clicks"], segments: [], attributeResources: ["customer"] });
+      add({ name: `${r}.country_criterion_id`, category: "ATTRIBUTE", dataType: "INT64", selectable: true });
+    }
+    for (const r of ["campaign", "customer"]) add({ ...more.get(r)!, segments: [...(more.get(r)!.segments ?? []), "segments.geo_target_country"] });
+    expect(checkGaql("SELECT segments.geo_target_country, metrics.clicks FROM geographic_view", more))
+      .toEqual(["segments.geo_target_country can't be used FROM geographic_view: select geographic_view.country_criterion_id instead (a geo_target_constant.id)."]);
+    const other = checkGaql("SELECT ad_group.id, segments.geo_target_country FROM ad_group", more).join(" ");
+    expect(other).toContain("select geographic_view.country_criterion_id (FROM geographic_view) or user_location_view.country_criterion_id (FROM user_location_view) instead");
+    expect(other).not.toContain("query it FROM");
+  });
+
   it("points a city segment FROM campaign at geographic_view", () => {
     expect(checkGaql("SELECT campaign.name, segments.geo_target_city FROM campaign", cat)[0])
       .toMatch(/segments\.geo_target_city can't be used FROM campaign; query it FROM .*geographic_view/);

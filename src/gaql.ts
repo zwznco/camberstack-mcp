@@ -217,8 +217,11 @@ export function checkGaql(query: string, cat: Catalog): string[] {
         // A date segment FROM a resource with its own dates (segments.date FROM call_view): filter on those. Pointing at
         // campaign/customer instead would drop the per-call rows the query was after (prod, 2026-10-24).
         const dates = f.category === "SEGMENT" && f.dataType === "DATE" ? ownDates(cat, p.from) : [];
+        const ids = own ? [] : criterionIds(name, p.from, cat);
         issues.push(own && usable(own) && own.selectable !== false
           ? `${name} can't be used FROM ${p.from}: select ${own.name} instead, its own field.`
+          : ids.length
+            ? `${name} can't be used FROM ${p.from}: select ${ids.join(" or ")} instead (a geo_target_constant.id).`
           : dates.length
             ? `${name} can't be used FROM ${p.from}: filter on its own date instead, ${dates.join(" or ")} `
               + `(${dates[0]} >= 'YYYY-MM-DD' AND ${dates[0]} <= 'YYYY-MM-DD').`
@@ -298,6 +301,21 @@ function fromAllows(from: FieldMeta, f: FieldMeta): boolean {
   if (f.category === "SEGMENT") return (from.segments ?? []).includes(f.name);
   const res = f.name.split(".")[0]!;
   return res === from.name || (from.attributeResources ?? []).includes(res) || (from.segments ?? []).includes(res);
+}
+
+/**
+ * A location segment that a view carries as its own id column: segments.geo_target_country is geographic_view.country_criterion_id.
+ * The catalog says campaign and customer take that segment, but Google then wants a Vertical Ads segment with it, so
+ * "query it FROM campaign" failed too (#74671), and it never ran for any user from any FROM (11 calls / 9 users, to 2026-12-22).
+ * The query's own FROM alone when it has the column, else every view that does.
+ */
+function criterionIds(name: string, from: string, cat: Catalog): string[] {
+  const place = /^segments\.geo_target_(\w+)$/.exec(name)?.[1];
+  if (!place) return [];
+  const has = [...cat.values()].filter((x) => x.category === "ATTRIBUTE" && x.selectable !== false
+    && x.name.split(".").length === 2 && x.name.endsWith(`.${place}_criterion_id`)).map((x) => x.name);
+  const own = has.filter((n) => n.startsWith(`${from}.`));
+  return own.length ? own : has.map((n) => ownFrom(n, cat));
 }
 
 /** A resource's own filterable DATE fields (call_view.start_call_date_time), not nested ones. */
