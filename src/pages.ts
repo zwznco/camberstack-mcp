@@ -24,6 +24,8 @@ const serviceCost = (name: string, extra = "") => `${name} is included on every 
   + (capOn() ? ` On Free, its applied changes count toward the ${freeChanges()}, together with every other service's; reading never counts.${plusLine()}` : "");
 
 const CONTACT = "adam@camberstack.io";
+/** On the Pro and Agency cards. Sharing isn't built, so it invites a question and promises nothing (projects/camberstack/README.md, Team seats). */
+const TEAM_LINE = `<p class="muted small">Working as a team? <a href="mailto:${CONTACT}?subject=Sharing%20one%20plan">Email us</a> about sharing one plan.</p>`;
 /**
  * The daily Google Ads request limits (plans.ts setDailyAds), stated once in the docs, the troubleshooting entry and /plans.
  * Set where almost nobody reaches them, so they stay out of the pitch. "" when neither is set. Leading space.
@@ -457,10 +459,12 @@ Changes there never reach Google, and the demo doesn't count as one of your plan
 <div class="plan plan-pro"><h3>Plus</h3><p class="price">${PLUS_PRICE_LABEL}</p><p>Unlimited applied changes and the trend report (what moved, on what day, and what changed around then), on <strong>1 Google Ads account</strong>, for anyone who makes more than a few changes a month. Cancel any time.</p>
 <p class="plan-cta"><a class="btn" href="/account?upgrade=plus">Get Plus</a></p><p class="muted small">Connect Camberstack to your AI app first; you'll sign in with the same Google account.</p></div>`}
 <div class="plan${capOn() ? "" : " plan-pro"}"><h3>Pro</h3><p class="price">${PRO_PRICE_LABEL}</p><p>${paidCovers()} <strong>up to ${PRO_ACCOUNTS} Google Ads accounts</strong>, for owners with a few brands and freelancers with a few clients. Cancel any time; you keep Pro until the end of the month you paid for.</p>
-<p class="plan-cta"><a class="btn${capOn() ? " btn-ghost" : ""}" href="/account?upgrade=1">Upgrade to Pro</a></p>${capOn() ? "" : `<p class="muted small">Connect Camberstack to your AI app first; you'll sign in with the same Google account.</p>`}</div>
+<p class="plan-cta"><a class="btn${capOn() ? " btn-ghost" : ""}" href="/account?upgrade=1">Upgrade to Pro</a></p>${capOn() ? "" : `<p class="muted small">Connect Camberstack to your AI app first; you'll sign in with the same Google account.</p>`}
+${TEAM_LINE}</div>
 <div class="plan"><h3>Agency</h3><p class="price">${AGENCY_PRICE_LABEL}</p><p>${paidCovers()} <strong>up to ${AGENCY_ACCOUNTS} Google Ads accounts</strong>, for agencies and anyone managing clients through a manager (MCC) account. Already on Pro? Switch from your account page; the difference is prorated.</p>
 <p class="plan-cta"><a class="btn btn-ghost" href="/account?upgrade=agency">Upgrade to Agency</a></p>${agency75On() ? `
-<p class="muted small">More clients? <strong>Agency 75</strong> covers up to ${AGENCY75_ACCOUNTS} accounts for ${AGENCY75_PRICE_LABEL}. <a href="/account?upgrade=agency75">Upgrade to Agency 75</a></p>` : ""}</div>
+<p class="muted small">More clients? <strong>Agency 75</strong> covers up to ${AGENCY75_ACCOUNTS} accounts for ${AGENCY75_PRICE_LABEL}. <a href="/account?upgrade=agency75">Upgrade to Agency 75</a></p>` : ""}
+${TEAM_LINE}</div>
 </div>
 </div></section>
 
