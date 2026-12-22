@@ -43,9 +43,12 @@ describe("Tag Manager", () => {
         { name: "app", path: "accounts/1/containers/3", publicId: "GTM-BBB", usageContext: ["android"] }], nextPageToken: "p2" }],
       "GET accounts/1/containers?pageToken=p2": () => [200, { container: [{ name: "shop.test", path: "accounts/1/containers/4", publicId: "GTM-CCC" }] }],
     });
-    expect(await listContainers(tm)).toEqual({ accounts: [{ account: "Acme", account_id: "accounts/1", containers: [
+    const r = await listContainers(tm) as any;
+    expect(r.accounts).toEqual([{ account: "Acme", account_id: "accounts/1", containers: [
       { container: "accounts/1/containers/2", name: "acme.test", public_id: "GTM-AAA" },
-      { container: "accounts/1/containers/4", name: "shop.test", public_id: "GTM-CCC" }] }] });
+      { container: "accounts/1/containers/4", name: "shop.test", public_id: "GTM-CCC" }] }]);
+    // The demo is named beside the real containers, so an AI asked about it can open it.
+    expect(r.demo_container).toMatchObject({ container: DEMO_CONTAINER, public_id: "GTM-DEMO01" });
     expect(calls).toContain("GET accounts/1/containers?pageToken=p2");
   });
 

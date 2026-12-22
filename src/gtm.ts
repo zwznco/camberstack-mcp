@@ -113,7 +113,10 @@ export async function listContainers(tm: TagManager) {
     // to go; an account made for a Google tag is listed only for the GTM- containers it holds.
     const own = new Set((await listAll(tm, "accounts", "account").catch(() => [])).map((a) => a.path));
     const out = all.filter((a) => a.containers.length || own.has(a.account_id));
-    if (out.some((a) => a.containers.length)) return { accounts: out };
+    // The demo works by its path for any login; named beside the list, not in it, as analytics_properties does (0.57.3), so
+    // an AI shown only real containers doesn't tell the user there's no demo.
+    if (out.some((a) => a.containers.length)) return { accounts: out, demo_container: { container: DEMO_CONTAINER, name: "DEMO: Northwind Plumbing (sample data)", public_id: "GTM-DEMO01",
+      note: "Sample data. Works by its container path for any login; use it only when the user asks about the demo." } };
     if (out.length) return { accounts: [...out, demo], note: "This Google login has no Tag Manager container yet: create_container makes one (in an account_id above). The demo container (sample data) is offered too. Say so plainly." };
     if (all.length) return { accounts: [demo], note: "This Google login's only Tag Manager access comes through an app (such as Shopify's Google channel), which doesn't let Camberstack create containers. "
       + "The user can create a Tag Manager account at tagmanager.google.com; meanwhile only the demo container (sample data) is offered. Say so plainly." };
