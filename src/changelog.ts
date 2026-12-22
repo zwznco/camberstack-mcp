@@ -6,6 +6,7 @@
 export interface Release { version: string; date: string; summary: string; items?: string[] }
 
 export const CHANGELOG: Release[] = [
+  { version: "0.61.2", date: "2026-12-22", summary: "Asking where your ads showed by country is more reliable. When your AI asked Google Ads for countries under the wrong name, our error sent it to a report that couldn't answer either; it now names the one that does." },
   { version: "0.61.1", date: "2026-12-21", summary: "Listing your Tag Manager containers now also names the demo container (sample data), so your AI can use it when you ask about the demo instead of saying it doesn't exist." },
   { version: "0.61.0", date: "2026-12-21", summary: "Camberstack has another address, for apps that list it under Tag Manager: https://camberstack.io/tag-manager/mcp. It's the same connection with every tool, and your AI starts from your Tag Manager containers instead of Google Ads. Nothing changes if you connected through https://camberstack.io/mcp." },
   { version: "0.60.0", date: "2026-12-20", summary: "When a paid plan ends after you used it on more Google Ads accounts than Free covers, you now pick which account Free keeps. Before, it kept whichever account your AI happened to use last, and the others stayed locked for up to 30 days." },
