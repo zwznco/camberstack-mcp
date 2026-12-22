@@ -3530,6 +3530,49 @@ describe("OAuth + MCP end to end", () => {
     }
   });
 
+  it("serves the Tag Manager listing at /tag-manager/mcp, apart from the other two", async () => {
+    const path = "/tag-manager/mcp", url = `${base}${path}`;
+    const denied = await fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+    expect(denied.status).toBe(401);
+    expect(denied.headers.get("www-authenticate")).toContain("/.well-known/oauth-protected-resource/tag-manager/mcp");
+    const prm = await (await fetch(`${base}/.well-known/oauth-protected-resource/tag-manager/mcp`)).json();
+    const main = await (await fetch(`${base}/.well-known/oauth-protected-resource/mcp`)).json();
+    expect(prm).toEqual({ ...main, resource: url, resource_name: "Camberstack Tag Manager" });
+
+    const entryOf = (sub: string) => (db.prepare("SELECT signup_entry e FROM users WHERE google_sub = ?").get(sub) as { e: string | null }).e;
+    const rpcAs = (t: string) => async (p: string, method: string, params: object = {}) => (await (await fetch(`${base}${p}`, {
+      method: "POST", headers: { Authorization: `Bearer ${t}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+      body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
+    })).json()).result;
+    try {
+      googleUser.sub = "google-sub-tm-listing"; googleUser.email = "tm@example.com";
+      const rpc = rpcAs(await connect(undefined, "tm", "10.9.9.12", url));
+      expect(entryOf("google-sub-tm-listing")).toBe("tag_manager");
+      const init = { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } };
+      const tm = await rpc(path, "initialize", init), ads = await rpc("/mcp", "initialize", init);
+      expect(tm.instructions).toMatch(/^Camberstack connects the user's Google Tag Manager containers/);
+      expect(tm.instructions).toContain(ads.instructions);
+      const tools = (await rpc(path, "tools/list")).tools, names = (l: any[]) => l.map((x) => x.name).sort();
+      expect(names(tools)).toEqual(names((await rpc("/mcp", "tools/list")).tools));
+      expect(tools.find((x: any) => x.name === "disconnect").title).toBe("Disconnect Camberstack from Google");
+      const demo = { name: "tag_manager_setup", arguments: { container: "accounts/000000001/containers/000000001" } };  // the demo never calls Google
+      expect(JSON.stringify(await rpc(path, "tools/call", demo))).toContain("no Conversion Linker");
+      expect(db.prepare("SELECT c.entry FROM tool_calls c JOIN users u ON u.id = c.user_id WHERE u.google_sub = 'google-sub-tm-listing'").all()).toEqual([{ entry: "tag_manager" }]);
+
+      // ChatGPT sends no `resource`: tagged on the first call here, then at sign-in for that client's later signups.
+      googleUser.sub = "google-sub-tm-nores"; googleUser.email = "tm-nores@example.com";
+      const rpc2 = rpcAs(await connect(undefined, "tm2", "10.9.9.13")), client = lastClientId;
+      expect(entryOf("google-sub-tm-nores")).toBeNull();
+      await rpc2(path, "tools/call", demo);
+      expect(entryOf("google-sub-tm-nores")).toBe("tag_manager");
+      googleUser.sub = "google-sub-tm-nores2"; googleUser.email = "tm-nores2@example.com";
+      await connect(undefined, "tm3", undefined, undefined, client);
+      expect(entryOf("google-sub-tm-nores2")).toBe("tag_manager");
+    } finally {
+      googleUser.sub = "google-sub-1"; googleUser.email = "Owner@Example.com";
+    }
+  });
+
   it("documents every registered tool on /tools and in llms.txt", async () => {
     const res = await fetch(`${base}/mcp`, {
       method: "POST",

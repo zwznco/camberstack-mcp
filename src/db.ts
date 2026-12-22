@@ -95,7 +95,7 @@ CREATE TABLE IF NOT EXISTS tool_calls (
   query_shape  TEXT,             -- run_gaql and merchant_report: the query with every value replaced by ? (gaql.ts queryShape)
   service      TEXT,             -- Google services a real (non-demo) call used, comma-joined (tools.ts servicesOf), for the reports
   reach_days   INTEGER,          -- how far back the call's data reaches, in days (reach.ts); null with no window
-  entry        TEXT              -- the MCP URL the call came in on (server.ts ENTRIES): 'analytics', else NULL (/mcp)
+  entry        TEXT              -- the MCP URL the call came in on (entries.ts): 'analytics' or 'tag_manager', else NULL (/mcp)
 );
 CREATE INDEX IF NOT EXISTS tool_calls_at ON tool_calls(at);
 -- Per-user lookups (the admin report's per-user columns, session gates): without it each one scanned the table (2.2 s a page).
@@ -326,7 +326,7 @@ export function openDb(dataDir: string): DB {
   // The registered MCP client the account was created through (provider.ts, 2026-10-23): names the app for a connect the
   // app never finished (a Codex sign-in that never swapped its code for a token left no call or token to name it).
   if (!cols.has("signup_client_id")) db.exec("ALTER TABLE users ADD COLUMN signup_client_id TEXT");
-  // Which MCP URL a user first connected through (server.ts ENTRIES): 'analytics' for /analytics/mcp, else NULL (/mcp).
+  // Which MCP URL a user first connected through (entries.ts): 'analytics' or 'tag_manager', else NULL (/mcp).
   if (!cols.has("signup_entry")) db.exec("ALTER TABLE users ADD COLUMN signup_entry TEXT");
   // The browser's preferred language at the last Google sign-in (Accept-Language's first tag, e.g. "pt-BR"; survey.ts
   // recordLocale, 2026-12-20): what emails are written in. time_zone only fills once an account is picked, so the users

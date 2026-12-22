@@ -8,6 +8,7 @@
  *
  * The MCP client never sees a Google token. Our tokens are random and stored only as hashes.
  */
+import { listingOf } from "./entries.js";
 import type { Response } from "express";
 import type { OAuthRegisteredClientsStore } from "@modelcontextprotocol/sdk/server/auth/clients.js";
 import type { AuthorizationParams, OAuthServerProvider } from "@modelcontextprotocol/sdk/server/auth/provider.js";
@@ -186,8 +187,8 @@ export class CamberstackProvider implements OAuthServerProvider {
     if (allowed?.size && !allowed.has(email.toLowerCase())) {
       return { to: denied(back, "This Camberstack server is private. Connect https://camberstack.io/mcp instead.") };
     }
-    // The resource the app asked a token for names the MCP URL it connected to (server.ts ENTRIES).
-    const entry = p.resource && new URL(p.resource).pathname === "/analytics/mcp" ? "analytics" : null;
+    // The resource the app asked a token for names the MCP URL it connected to (entries.ts).
+    const entry = p.resource ? listingOf(p.resource) : null;
     const { user, created } = this.upsertUser(sub, email, g.refresh_token, g.scope, pending.client_id, entry);
 
     const code = randomToken();
@@ -211,9 +212,9 @@ export class CamberstackProvider implements OAuthServerProvider {
     }
     if (!enc) throw new Error("Google did not return a refresh token; remove Camberstack at myaccount.google.com/permissions and connect again.");
     // ChatGPT never sends `resource` (none of its sign-ins did, 2026-12-08 → 12-10), but each listing has its own OAuth
-    // client, so a client already seen on /analytics/mcp names the entry. server.ts tags the rest on their first call there.
-    if (!entry && clientId && this.db.prepare("SELECT 1 FROM tool_calls WHERE client_id = ? AND entry = 'analytics' LIMIT 1").get(clientId)) {
-      entry = "analytics";
+    // client, so a client already seen on a listing's URL names the entry. server.ts tags the rest on their first call there.
+    if (!entry && clientId) {
+      entry = (this.db.prepare("SELECT entry FROM tool_calls WHERE client_id = ? AND entry IS NOT NULL LIMIT 1").get(clientId) as { entry: string } | undefined)?.entry ?? null;
     }
     const id = randomUUID();
     this.db.prepare("INSERT INTO users (id, google_sub, email, enc_refresh, google_scopes, created_at, last_seen_at, signup_client_id, signup_entry) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")

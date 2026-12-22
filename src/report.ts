@@ -3,6 +3,7 @@
  * failures. Read-only. Shared by the CLI (funnel.ts) and the admin page (admin.ts) so the two can't
  * disagree about a number.
  */
+import { listingSuffix } from "./entries.js";
 import { notesFunnel } from "./result-notes.js";
 import { checksReport, previewsReport } from "./checks.js";
 import { newToolsReport } from "./new-tools.js";
@@ -22,13 +23,8 @@ import { ACCOUNT_WINDOW_DAYS, AGENCY_PRICE_LABEL, AGENCY75_PRICE_LABEL, SERVICE_
 const CHATGPT_CLIENT = "EXISTS (SELECT 1 FROM json_each(cl.info, '$.redirect_uris') WHERE value LIKE 'https://chatgpt.com/%')";
 /** SQL: an app's registered name, `cl` its clients row and `id` the client id column to fall back on. */
 const appName = (id: string) => `coalesce(json_extract(cl.info, '$.client_name'), ${id}, 'unknown')`;
-/**
- * Added to an app's name for the Google Analytics listing (server.ts ENTRIES, /analytics/mcp). Both ChatGPT listings register
- * as "ChatGPT", so without it the GA listing's users and calls read as the Ads listing's.
- */
-export const ANALYTICS_LISTING = " · Google Analytics";
 /** SQL: the AI app a tool call `c` came from: its client's registered name, plus the listing it came through (tool_calls.entry). */
-const client = `${appName("c.client_id")} || CASE WHEN c.entry = 'analytics' THEN '${ANALYTICS_LISTING}' ELSE '' END`;
+const client = `${appName("c.client_id")} || ${listingSuffix("c.entry")}`;
 
 /**
  * A paying customer: a paid plan with a live Stripe subscription. Complimentary plans (PRO_EMAILS, grandfathered Plus with no
@@ -77,7 +73,7 @@ export function windowStart(days: number, t = now()): number {
  * The AI app a user connected from (alias `u`): their first tool call's client, else the client on a live token (they
  * connected but haven't called a tool), else the client they signed up through (users.signup_client_id, since 2026-10-23:
  * an app that dropped the sign-in before taking its token). Earlier users with none of these read NULL. A user who signed up
- * through the Google Analytics listing (users.signup_entry) gets ANALYTICS_LISTING on the name.
+ * through a second listing (users.signup_entry) gets its name too (entries.ts listingSuffix).
  */
 const cameFrom = `coalesce(
   (SELECT json_extract(cl.info, '$.client_name') FROM tool_calls c JOIN clients cl ON cl.client_id = c.client_id
@@ -85,7 +81,7 @@ const cameFrom = `coalesce(
   (SELECT json_extract(cl.info, '$.client_name') FROM tokens t JOIN clients cl ON cl.client_id = t.client_id
     WHERE t.user_id = u.id LIMIT 1),
   (SELECT json_extract(cl.info, '$.client_name') FROM clients cl WHERE cl.client_id = u.signup_client_id))
-  || CASE WHEN u.signup_entry = 'analytics' THEN '${ANALYTICS_LISTING}' ELSE '' END`;
+  || ${listingSuffix("u.signup_entry")}`;
 
 /**
  * Connects by app, one row per app: "Claude Code (camberstack)" is Claude Code, the parenthesis being the server name

@@ -13,7 +13,7 @@ import { deriveKey } from "./crypto.js";
 import { CamberstackProvider, MCP_SCOPE, consentCookie } from "./provider.js";
 import { UserSession, clearGoogleCache, type SessionDeps } from "./session.js";
 import { Grants } from "./grant.js";
-import { buildServer, SERVER_VERSION, toolCatalog, type Entry } from "./tools.js";
+import { buildServer, SERVER_VERSION, toolCatalog } from "./tools.js";
 import { recordReleases } from "./new-tools.js";
 import { Analytics, BEACON_JS, gtagJs, parseBeacon } from "./analytics.js";
 import { mountAdmin } from "./admin.js";
@@ -33,6 +33,7 @@ import { AGENCY75_ACCOUNTS, setAgency75, setChangeCap, setDailyAds } from "./pla
 import { indexNowKey, pageDates, pingIndexNow } from "./lastmod.js";
 import { readCookie } from "./http.js";
 import { initErrorReporting, reportError } from "./sentry.js";
+import { ENTRIES, LISTING_ENTRIES, type Entry } from "./entries.js";
 import { teeToFile } from "./logfile.js";
 import { ErrorAlerts, stuckNow, UNSUPPORTED_PREFIX } from "./alerts.js";
 import { notifyCancelled, notifyPaid, notifySwitched } from "./paid-alert.js";
@@ -41,13 +42,6 @@ const DRAIN_FILE = "/tmp/drain";
 
 /** brand/ sits beside src/ and dist/ at the package root. */
 const BRAND_DIR = join(fileURLToPath(new URL(".", import.meta.url)), "..", "brand");
-const RESOURCE_NAME = "Camberstack Google Ads";
-/**
- * Each ChatGPT listing needs its own MCP URL (OpenAI, 2026-12-08), so the Google Analytics listing has /analytics/mcp: the
- * same server, tools and accounts, led by GA4 in its name and instructions. users.signup_entry records which one a user
- * signed up through (projects/camberstack/README.md, Second ChatGPT listing).
- */
-const ENTRIES = { ads: { path: "/mcp", name: RESOURCE_NAME }, analytics: { path: "/analytics/mcp", name: "Camberstack Google Analytics" } } as const;
 /** Gemini's OAuth relay; it registers its /r/ and /a/ paths on all three hosts. */
 const GEMINI_REDIRECT = /^https:\/\/oauth-redirect(-sandbox|-test)?\.googleusercontent\.com\//;
 const HOUR = 3600_000;
@@ -139,7 +133,7 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
   const entryUrl = (e: Entry) => new URL(`${cfg.baseUrl}${ENTRIES[e].path}`);
   const logCall = db.prepare(`INSERT INTO tool_calls (at, user_id, client_id, tool, customer_id, ok, error, ms, bytes, query_shape, service, grant_offered, flags, reach_days, entry)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-  const markAnalyticsSignup = db.prepare("UPDATE users SET signup_entry = 'analytics' WHERE id = ? AND signup_entry IS NULL AND signup_client_id = ?");
+  const markListingSignup = db.prepare("UPDATE users SET signup_entry = ? WHERE id = ? AND signup_entry IS NULL AND signup_client_id = ?");
 
 
   app.use((req, res, next) => {
@@ -177,13 +171,13 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
   const issuer = new URL(cfg.baseUrl).origin;
   const resourceMetadata = {
     resource: mcpUrl.href, authorization_servers: [issuer], scopes_supported: [MCP_SCOPE],
-    resource_name: RESOURCE_NAME, resource_documentation: `${cfg.baseUrl}/docs`,
+    resource_name: ENTRIES.ads.name, resource_documentation: `${cfg.baseUrl}/docs`,
   };
   app.get(["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-protected-resource"], (_q, r) => {
     r.set("Access-Control-Allow-Origin", "*").json(resourceMetadata);
   });
-  app.get(`/.well-known/oauth-protected-resource${ENTRIES.analytics.path}`, (_q, r) => {
-    r.set("Access-Control-Allow-Origin", "*").json({ ...resourceMetadata, resource: entryUrl("analytics").href, resource_name: ENTRIES.analytics.name });
+  for (const e of LISTING_ENTRIES) app.get(`/.well-known/oauth-protected-resource${ENTRIES[e].path}`, (_q, r) => {
+    r.set("Access-Control-Allow-Origin", "*").json({ ...resourceMetadata, resource: entryUrl(e).href, resource_name: ENTRIES[e].name });
   });
   app.get("/.well-known/oauth-authorization-server", (_q, r) => {
     r.set("Access-Control-Allow-Origin", "*").json({
@@ -203,7 +197,7 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
     issuerUrl: new URL(cfg.baseUrl),
     resourceServerUrl: mcpUrl,
     scopesSupported: [MCP_SCOPE],
-    resourceName: RESOURCE_NAME,
+    resourceName: ENTRIES.ads.name,
     serviceDocumentationUrl: new URL(`${cfg.baseUrl}/docs`),
   }));
 
@@ -301,9 +295,9 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
     const chatgpt = isChatGpt(clientId);
     let session: UserSession | undefined;
     const email = (db.prepare("SELECT email FROM users WHERE id = ?").get(userId) as { email: string } | undefined)?.email.toLowerCase();
-    // A user who signed up through the client now calling /analytics/mcp came from that listing: ChatGPT sends no
+    // A user who signed up through the client now calling a listing's own URL came from that listing: ChatGPT sends no
     // `resource`, so provider.ts can't always tell at sign-in (it can once the client has made a call here).
-    if (entry === "analytics" && userId && clientId) markAnalyticsSignup.run(userId, clientId);
+    if (entry !== "ads" && userId && clientId) markListingSignup.run(entry, userId, clientId);
     return buildServer(() => (session ??= UserSession.load(deps, userId, { chatgpt })), (c) => {
       logCall.run(now(), userId, clientId, c.tool, c.customerId, c.ok ? 1 : 0, c.error, c.ms, c.bytes, c.queryShape ?? null, c.service ?? null, c.grantOffered ?? null, c.flags ?? null, c.reachDays ?? null, entry === "ads" ? null : entry);
     }, [], { chatgpt, pagespeed, entry,

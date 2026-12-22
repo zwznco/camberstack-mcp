@@ -1,3 +1,4 @@
+import type { Entry } from "./entries.js";
 import { McpServer } from "@modelcontextprotocol/server";
 import { z } from "zod";
 import type { ToolAnnotations } from "@modelcontextprotocol/server";
@@ -44,15 +45,21 @@ const MERCHANT_INSTRUCTIONS = `
 Camberstack also connects Google Merchant Center: for products and Shopping, start with merchant_accounts, not list_accounts. Merchant Center needs no Google Ads account.
 For a site's tags and conversion tracking, start with tag_manager_containers, then tag_manager_setup. Tag Manager changes reach the site only once publish_container runs.`;
 
-/** Which MCP URL the app connected to (server.ts ENTRIES): one per ChatGPT listing. Every entry serves every tool. */
-export type Entry = "ads" | "analytics";
-
 /** Put first on /analytics/mcp, the Google Analytics listing's URL: its users come for GA4, many with no Google Ads account. */
 const ANALYTICS_LEAD = `Camberstack connects the user's Google Analytics 4 properties, alongside Google Ads, Search Console, Merchant Center and Tag Manager.
 For Google Analytics, start with analytics_properties, then analytics_report for any GA4 question, analytics_landing_pages for where visitors land and whether they convert, and analytics_setup for how a property is set up (streams, key events, Google Ads links). Google Analytics property 000000001 is a demo with sample data: say so when you use it. Merchant Center's demo account has the same number, so a "property" or a GA4 question means the Google Analytics tools, never the Merchant Center ones.
 The rest of this applies when the user asks about Google Ads or the other services.
 
 `;
+
+/** Put first on /tag-manager/mcp, the Tag Manager listing's URL. The applying and undo rules follow in the main instructions. */
+const TAG_MANAGER_LEAD = `Camberstack connects the user's Google Tag Manager containers, alongside Google Ads, Google Analytics 4, Search Console and Merchant Center.
+For Tag Manager, start with tag_manager_containers, then tag_manager_setup on a container: its issues are the tracking problems found, each with its fix. Tag changes reach the site only once publish_container is approved and applied, so say when something isn't live yet. When conversions are missing, check the other side too: conversion_tracking for Google Ads conversion actions, analytics_setup for GA4 key events and measurement IDs. Container GTM-DEMO01 is a demo with sample data: say so when you use it.
+The rest of this applies when the user asks about Google Ads or the other services.
+
+`;
+
+const LEADS: Record<Entry, string> = { ads: "", analytics: ANALYTICS_LEAD, tag_manager: TAG_MANAGER_LEAD };
 
 /**
  * The user's pick after an "Account choice:" notice. ChatGPT gets it as choose_account: its review flagged the name
@@ -211,7 +218,7 @@ export interface ToolDoc { name: string; title: string; description: string; inp
 export function buildServer(session: () => UserSession, log: (c: ToolCall) => void = () => {}, catalog: ToolDoc[] = [],
   o: { chatgpt?: boolean; entry?: Entry; pagespeed?: PageSpeedClient; stuck?: (tool: string, error: string) => string | null;
     feedback?: (kind: FeedbackKind, message: string) => Promise<{ sent: boolean; email: string }> } = {}): McpServer {
-  const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION }, { instructions: (o.entry === "analytics" ? ANALYTICS_LEAD : "") + (o.chatgpt ? CHATGPT_INSTRUCTIONS : INSTRUCTIONS) + MERCHANT_INSTRUCTIONS });
+  const server = new McpServer({ name: SERVER_NAME, version: SERVER_VERSION }, { instructions: LEADS[o.entry ?? "ads"] + (o.chatgpt ? CHATGPT_INSTRUCTIONS : INSTRUCTIONS) + MERCHANT_INSTRUCTIONS });
   const wrap = <A>(name: string, fn: (a: A) => Promise<unknown> | unknown) => {
     return async (a: A) => {
       const t0 = Date.now();
@@ -960,11 +967,12 @@ export function buildServer(session: () => UserSession, log: (c: ToolCall) => vo
     return { sent: true, note: `Sent. Any reply goes to ${email}.` };
   });
 
+  const listing = (o.entry ?? "ads") !== "ads";
   tool("disconnect", {
     // ChatGPT's review of the Google Analytics listing flagged "Disconnect Google Ads" as inconsistent with what it does there (2026-12-08):
     // it revokes every service. The Ads listing keeps the wording it was approved with.
-    title: o.entry === "analytics" ? "Disconnect Camberstack from Google" : "Disconnect Google Ads",
-    description: o.entry === "analytics"
+    title: listing ? "Disconnect Camberstack from Google" : "Disconnect Google Ads",
+    description: listing
       ? "Revokes Camberstack's access to every Google service the user granted (Google Analytics, Google Ads, Search Console, Merchant Center, "
         + "Tag Manager) and deletes the stored credentials. Nothing in those accounts changes. The user must confirm."
       : "Revokes Camberstack's Google access and deletes the stored credentials. The user must confirm.",
