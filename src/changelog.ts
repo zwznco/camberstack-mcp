@@ -6,6 +6,7 @@
 export interface Release { version: string; date: string; summary: string; items?: string[] }
 
 export const CHANGELOG: Release[] = [
+  { version: "0.61.1", date: "2026-12-21", summary: "Listing your Tag Manager containers now also names the demo container (sample data), so your AI can use it when you ask about the demo instead of saying it doesn't exist." },
   { version: "0.61.0", date: "2026-12-21", summary: "Camberstack has another address, for apps that list it under Tag Manager: https://camberstack.io/tag-manager/mcp. It's the same connection with every tool, and your AI starts from your Tag Manager containers instead of Google Ads. Nothing changes if you connected through https://camberstack.io/mcp." },
   { version: "0.60.0", date: "2026-12-20", summary: "When a paid plan ends after you used it on more Google Ads accounts than Free covers, you now pick which account Free keeps. Before, it kept whichever account your AI happened to use last, and the others stayed locked for up to 30 days." },
   { version: "0.59.3", date: "2026-12-20", summary: "Clearer Google Ads query errors in three cases. Asking for phone calls or top impression share for the whole account now points your AI to campaigns, where Google reports them, instead of to niche reports. Asking for a detail Google only returns inside a larger setting (such as a location group's radius) now says to ask for that setting whole, instead of saying it doesn't exist. And a report name that doesn't exist now names the fields that hold what it was after." },
