@@ -11,6 +11,16 @@ describe("image fetch guards", () => {
     expect(isPrivateAddress("142.250.80.46")).toBe(false);
   });
 
+  it("refuses only the reserved /24s, not the public addresses beside them", () => {
+    for (const ip of ["192.0.0.1", "192.0.2.1", "198.51.100.1", "203.0.113.1", "::ffff:192.0.2.1"]) {
+      expect(isPrivateAddress(ip), ip).toBe(true);
+    }
+    // 192.0.78.x serves every WordPress.com site: the audit refused one as private (2026-12-25).
+    for (const ip of ["192.0.78.12", "192.0.78.13", "192.0.77.2", "198.51.99.1", "203.0.112.1"]) {
+      expect(isPrivateAddress(ip), ip).toBe(false);
+    }
+  });
+
   it("only takes https URLs on public domain names", () => {
     expect(() => checkImageUrl("http://example.com/a.png")).toThrow("must be https");
     expect(() => checkImageUrl("https://10.0.0.1/a.png")).toThrow("not an IP address");

@@ -23,15 +23,15 @@ const USER_AGENT = "Camberstack/1.0 (+https://camberstack.io) image fetch for a 
 /** True for any address that is not a routable public unicast address. */
 export function isPrivateAddress(ip: string): boolean {
   if (net.isIPv4(ip)) {
-    const [a, b] = ip.split(".").map(Number) as [number, number];
+    const [a, b, c] = ip.split(".").map(Number) as [number, number, number];
     return a === 0 || a === 10 || a === 127 || a >= 224
       || (a === 100 && b >= 64 && b <= 127)        // CGNAT
       || (a === 169 && b === 254)                  // link-local, cloud metadata
       || (a === 172 && b >= 16 && b <= 31)
       || (a === 192 && b === 168)
-      || (a === 192 && b === 0)                    // 192.0.0.0/24 + 192.0.2.0/24 docs
+      || (a === 192 && b === 0 && (c === 0 || c === 2)) // 192.0.0.0/24 + 192.0.2.0/24 docs; 192.0.64.0/18 is WordPress.com
       || (a === 198 && (b === 18 || b === 19))     // benchmarking
-      || (a === 198 && b === 51) || (a === 203 && b === 0);
+      || (a === 198 && b === 51 && c === 100) || (a === 203 && b === 0 && c === 113); // docs
   }
   if (net.isIPv6(ip)) {
     const v = ip.toLowerCase();
