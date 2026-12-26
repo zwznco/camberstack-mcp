@@ -101,6 +101,16 @@ describe("buildReport", () => {
     expect(r.trials).toMatchObject([{ id: "fm", paying: 1, free_month: 1, paid_at: null }]);
   });
 
+  it("leaves a past-due renewal out of Paying and MRR, and out of the free months", () => {
+    const db = seed(), t = now(), D = 86400;  // seed: "paid" is a real Pro subscriber
+    db.prepare("INSERT INTO users (id, google_sub, email, plan, stripe_sub, sub_past_due_at, created_at) VALUES ('pd', 'pd', 'pd@x.com', 'plus', 'sub_pd', ?, ?)").run(t - D, t - 40 * D);
+    const r = buildReport(db, { days: 7, exclude: [] });
+    expect([r.paying, r.freeMonth]).toEqual([1, 0]);
+    expect(r.payingByPlan).toEqual([{ plan: "pro", n: 1 }]);
+    expect(r.pastDueByPlan).toEqual([{ plan: "plus", n: 1 }]);
+    expect(r.users.find((u) => u.id === "pd")).toMatchObject({ paying: 1, free_month: 0, sub_past_due_at: t - D });
+  });
+
   it("lists users who asked about plans in the window only, counting asks and clicks there", () => {
     const db = seed(), t = now(), D = 86400;
     const u = db.prepare("INSERT INTO users (id, google_sub, email, plan, created_at) VALUES (?, ?, ?, 'free', ?)");

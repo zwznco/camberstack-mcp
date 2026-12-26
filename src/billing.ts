@@ -7,7 +7,7 @@
  * Checkout Session server-side and flips the plan. Two things that page can't see are covered by an
  * hourly sweep against Stripe: a buyer who pays
  * and closes the tab, and a subscription that later ends (cancelled at period end, unpaid).
- * past_due keeps the plan while Stripe retries the card.
+ * past_due keeps the plan while Stripe retries the card; the sweep stamps users.sub_past_due_at and tells onPastDue once.
  */
 import type { Express, Request, Response } from "express";
 import type { DB, UserRow } from "./db.js";
@@ -39,7 +39,12 @@ export interface BillingDeps {
   onCancel?: (userId: string, plan: Plan, endsAt: number | null) => void;
   /** Told once when the sweep sees a move between paid plans (the billing portal; paid-alert.ts mails the operator). */
   onSwitch?: (userId: string, from: Plan, to: Plan) => void;
+  /** Told once when the sweep first sees a renewal payment failed (paid-alert.ts mails the operator). */
+  onPastDue?: (userId: string, plan: Plan, inv: FailedInvoice) => void;
 }
+
+/** The unpaid renewal invoice, as far as Stripe told us: nulls when it couldn't be read. Amount in the currency's minor unit. */
+export interface FailedInvoice { id: string | null; amount: number | null; currency: string | null; nextRetry: number | null }
 
 export class Billing {
   constructor(private d: BillingDeps) {}
@@ -139,6 +144,24 @@ export class Billing {
     if (newly) try { this.d.onCancel?.(userId, was!.plan, p.end); } catch { /* an alert must not break the sweep */ }
   }
 
+  /**
+   * A renewal that failed: stamp when its invoice was made and tell onPastDue, once per failure; clear the stamp once Stripe
+   * collects. The invoice read is best effort, since the alert is worth more than its details.
+   */
+  private async trackPastDue(userId: string, plan: Plan, sub: any): Promise<void> {
+    const was = (this.d.db.prepare("SELECT sub_past_due_at t FROM users WHERE id = ?").get(userId) as { t: number | null } | undefined)?.t;
+    const set = (t: number | null) => this.d.db.prepare("UPDATE users SET sub_past_due_at = ? WHERE id = ?").run(t, userId);
+    if (sub.status !== "past_due") { if (was) set(null); return; }
+    if (was) return;
+    const id = typeof sub.latest_invoice === "string" ? sub.latest_invoice : null;
+    let inv: any = null;
+    if (id) try { inv = await this.stripe(`invoices/${id}`); } catch (e) { console.error(`billing sweep: invoice of ${userId}: ${(e as Error).message}`); }
+    set(inv?.created ?? now());
+    try {
+      this.d.onPastDue?.(userId, plan, { id, amount: inv?.amount_due ?? null, currency: inv?.currency ?? null, nextRetry: inv?.next_payment_attempt ?? null });
+    } catch { /* an alert must not break the sweep */ }
+  }
+
   /** The first real payment on a subscription: one paid event (its id in src), and onPaid (ad conversion, operator alert). */
   private recordPaid(userId: string, plan: Plan, subId: string): void {
     if (this.d.db.prepare("SELECT 1 FROM plan_events WHERE user_id = ? AND kind = 'paid' AND src = ?").get(userId, subId)) return;
@@ -228,9 +251,9 @@ export class Billing {
         this.track(p.id, "switch", `${p.plan}>${plan}`);
         try { this.d.onSwitch?.(p.id, p.plan, plan); } catch { /* an alert must not break the sweep */ }
       }
-      if (plan !== p.plan) this.d.db.prepare(`UPDATE users SET plan = ?${plan === "free" ? ", paid_ended_at = ?" : ""} WHERE id = ?`)
+      if (plan !== p.plan) this.d.db.prepare(`UPDATE users SET plan = ?${plan === "free" ? ", paid_ended_at = ?, sub_past_due_at = NULL" : ""} WHERE id = ?`)
         .run(...(plan === "free" ? [plan, now(), p.id] : [plan, p.id]));
-      if (plan !== "free") { this.savePeriod(p.id, sub); this.convertTrial(p.id, plan, p.stripe_sub, sub); }
+      if (plan !== "free") { this.savePeriod(p.id, sub); this.convertTrial(p.id, plan, p.stripe_sub, sub); await this.trackPastDue(p.id, plan, sub); }
     }
   }
 

@@ -3,9 +3,10 @@
  * subscription (the /upgraded page, a paywall refresh or the hourly sweep, whichever settles it first), so this sends
  * once per subscription; the subscription id is the Resend idempotency key, for a retry inside Resend's window.
  * A switch between paid plans in Stripe's portal (billing.ts onSwitch, from the hourly sweep) gets its own alert, notifySwitched,
- * as does a cancellation (notifyCancelled): neither is a new subscription. Before 2026-12-09 switches weren't mailed at all.
+ * as does a cancellation (notifyCancelled): neither is a new subscription. So does a failed renewal (notifyPastDue). Before 2026-12-09 switches weren't mailed at all.
  * Internal accounts (ADMIN_EMAILS, PRO_EMAILS) are left out, so testing checkout doesn't mail. Never throws.
  */
+import type { FailedInvoice } from "./billing.js";
 import type { DB } from "./db.js";
 import { now } from "./db.js";
 import { sendMail } from "./lifecycle.js";
@@ -88,6 +89,37 @@ export async function notifySwitched(d: PaidAlertDeps, userId: string, from: Pla
     await sendMail(d.mail.apiKey, { from: d.mail.from, to: [d.to], subject, text, html }, d.fetch, `switch:${userId}:${from}>${to}:${t}`);
   } catch (e) {
     console.error(`switch alert: ${(e as Error).message}`);
+  }
+}
+
+/** A renewal payment failed and Stripe is retrying it (billing.ts onPastDue). Once per failed invoice; never throws. */
+export async function notifyPastDue(d: PaidAlertDeps, userId: string, plan: Plan, inv: FailedInvoice): Promise<void> {
+  try {
+    const u = d.db.prepare("SELECT email, last_seen_at FROM users WHERE id = ?").get(userId) as { email: string; last_seen_at: number | null } | undefined;
+    const email = u?.email ?? userId;
+    if (d.internalEmails.has(email.toLowerCase())) return;
+    const utc = (t: number) => `${new Date(t * 1000).toISOString().slice(0, 16).replace("T", " ")} UTC`;
+    const lines: [string, string][] = [
+      ["Plan", `${planLabel(plan)} (${price(plan)})`],
+      ...(inv.amount !== null ? [["Owed", `${(inv.amount / 100).toFixed(2)} ${(inv.currency ?? "usd").toUpperCase()}`] as [string, string]] : []),
+      ["Next retry", inv.nextRetry ? utc(inv.nextRetry) : "none scheduled that we could read: check Stripe"],
+      ["Last used", u?.last_seen_at ? utc(u.last_seen_at) : "never"],
+    ];
+    const note = "They keep the plan while Stripe retries. Camberstack doesn't email them about it.";
+    const links: [string, string][] = [
+      ...(inv.id ? [["Invoice in Stripe (why it failed)", `https://dashboard.stripe.com/invoices/${encodeURIComponent(inv.id)}`] as [string, string]] : []),
+      ...(d.adminUrl ? [["Open in admin", `${d.adminUrl}/users/${encodeURIComponent(userId)}`] as [string, string]] : []),
+    ];
+    const subject = `Payment failed, ${planLabel(plan)}: ${email}`;
+    const text = [`${email}'s Camberstack ${planLabel(plan)} renewal didn't go through.`, "", ...lines.map(([k, v]) => `${k}: ${v}`), "", note,
+      ...links.map(([k, v]) => `${k}: ${v}`)].join("\n");
+    const html = `<p><strong>${esc(email)}</strong>'s Camberstack ${esc(planLabel(plan))} renewal didn't go through.</p>
+<table>${lines.map(([k, v]) => `<tr><td style="padding-right:12px;color:#666">${esc(k)}</td><td>${esc(v)}</td></tr>`).join("")}</table>
+<p style="color:#666">${esc(note)}</p>${links.map(([k, v]) => `<p><a href="${esc(v)}">${esc(k)}</a></p>`).join("")}`;
+    if (!d.mail) { console.log(`past due alert (mail off): ${subject}`); return; }
+    await sendMail(d.mail.apiKey, { from: d.mail.from, to: [d.to], subject, text, html }, d.fetch, `pastdue:${inv.id ?? `${userId}:${now()}`}`);
+  } catch (e) {
+    console.error(`past due alert: ${(e as Error).message}`);
   }
 }
 

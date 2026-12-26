@@ -307,6 +307,9 @@ export function openDb(dataDir: string): DB {
   // When the sweep first saw it set to cancel (it was renewing on the read before): cancel-survey.ts emails then. Cleared if
   // they turn renewal back on. NULL for anyone already cancelling when this shipped, so they're not mailed late.
   for (const c of ["sub_period_end", "sub_cancel_at_end", "sub_cancel_seen_at"]) if (!cols.has(c)) db.exec(`ALTER TABLE users ADD COLUMN ${c} INTEGER`);
+  // When the renewal invoice Stripe is still retrying was made (billing.ts sweep, 2026-12-26). They keep the plan meanwhile, but
+  // revenue counts leave them out (report.ts). NULL = nothing owed; cleared when a retry works or the plan ends.
+  if (!cols.has("sub_past_due_at")) db.exec("ALTER TABLE users ADD COLUMN sub_past_due_at INTEGER");
   // Where their first connection came from, from a ?ref= link (adconversions.ts REF_COOKIE, 2026-11-24). NULL = no ref.
   if (!cols.has("signup_ref")) db.exec("ALTER TABLE users ADD COLUMN signup_ref TEXT");
   // What their Google login can reach, as of its last fresh account list (session.ts accounts(), 2026-10-22): ad accounts
@@ -430,6 +433,7 @@ export interface UserRow {
   /** When a paid plan last ended (billing.ts sweep); Free's change cap counts from then. */
   paid_ended_at?: number | null;
   trial_end?: number | null;
+  sub_past_due_at?: number | null;
   google_scopes?: string | null;
 }
 

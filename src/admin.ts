@@ -158,7 +158,8 @@ export function mountAdmin(app: Express, d: AdminDeps): SignIn | null {
 type View = { days: number; all: boolean; report: Report; cap: CapRow[] };
 
 /** Monthly recurring revenue: each paying customer at their plan's price (report.ts MONTHLY). Complimentary plans aren't in it. */
-const mrr = (r: Report) => r.payingByPlan.reduce((a, p) => a + p.n * (MONTHLY[p.plan] ?? 0), 0);
+const monthly = (byPlan: { plan: string; n: number }[]) => byPlan.reduce((a, p) => a + p.n * (MONTHLY[p.plan] ?? 0), 0);
+const mrr = (r: Report) => monthly(r.payingByPlan);
 /** "1 Pro · 2 Plus". */
 const byPlan = (r: Report) => r.payingByPlan.map((p) => `${p.n} ${planLabel(p.plan)}`).join(" · ");
 const ago = (t: number | null) => {
@@ -175,6 +176,9 @@ const renews = (t: number | null, cancelling: boolean) => {
   return cancelling ? `<span class="bad" title="${date(t)} UTC · cancelling">${d}</span> <span class="dim">${rel}</span>`
     : `<span title="${date(t)} UTC">${d}</span> <span class="dim">${rel}</span>`;
 };
+/** A renewal Stripe is still retrying. The period end has already moved on a month, so showing that would read as paid. */
+const pastDue = (since: number) => `<span class="bad" title="renewal of ${date(since)} UTC not paid; Stripe is retrying">past due</span> <span class="dim">since ${
+  new Date(since * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}</span>`;
 /** Relative time, with the exact UTC time on hover. */
 const when = (t: number | null) => (t ? `<span title="${date(t)} UTC">${ago(t)}</span>` : `<span class="dim">—</span>`);
 const num = (n: number | null | undefined) => `<span class="n">${(n ?? 0).toLocaleString("en-US")}</span>`;
@@ -673,18 +677,19 @@ ${card("Changes applied per day", bars(applied, (b) => b.changes, (b) => `${plur
 function revenuePage(v: View): string {
   const r = v.report;
   // Complimentary plans (paid plan, no live subscription) are left out: this tab is revenue.
-  // Soonest renewal first; one not read from Stripe yet (before the first sweep) last.
+  // Past due first, then the soonest renewal; one not read from Stripe yet (before the first sweep) last.
   const pros = r.users.filter((u) => u.plan !== "free" && u.paying && !u.free_month)
-    .sort((a, b) => (a.sub_period_end ?? Infinity) - (b.sub_period_end ?? Infinity));
-  const paying = r.paying;
+    .sort((a, b) => Number(Boolean(b.sub_past_due_at)) - Number(Boolean(a.sub_past_due_at)) || (a.sub_period_end ?? Infinity) - (b.sub_period_end ?? Infinity));
+  const paying = r.paying, owed = sum(r.pastDueByPlan, (p) => p.n);
   return `<div class="stats">
 ${stat("Paying", num(paying))}
 ${stat("MRR", `$${mrr(r)}`, byPlan(r) || "no paid plans")}
+${stat("Past due", bad(owed), owed ? `$${monthly(r.pastDueByPlan)}/month not collected; not in Paying or MRR` : "every renewal collected")}
 ${stat("Cancelled", bad(r.cancelled.n), `${num(r.cancelled.in_window)} ${lastW(v.days)}`)}
 ${stat("Free month", num(r.freeMonth), "first invoice $0; not in Paying or MRR until it renews")}
 </div>
 ${card("Paying", table(["user", "plan", "renews", "signed up", "last seen", ["calls", "r"]], pros.map((u) => [userLink(v, u.id, u.email), planBadge(u.plan, u.paying),
-    renews(u.sub_period_end, Boolean(u.sub_cancel_at_end)), when(u.created_at), when(u.last_seen_at), num(u.calls)]), "No paying users yet."),
+    u.sub_past_due_at ? pastDue(u.sub_past_due_at) : renews(u.sub_period_end, Boolean(u.sub_cancel_at_end)), when(u.created_at), when(u.last_seen_at), num(u.calls)]), "No paying users yet."),
     "<small>renewal as of the last hourly Stripe check</small>")}
 ${card("By app", table(["app", ["users", "r"], [`new · ${lastW(v.days)}`, "r"], ["used own data", "r"], ["applied", "r"], ["paying", "r"]],
     r.sources.map((s) => [esc(s.app ?? "unknown"), num(s.connected), num(s.in_window), num(s.used_real), num(s.applied), num(s.paying)])),
@@ -692,6 +697,7 @@ ${card("By app", table(["app", ["users", "r"], [`new · ${lastW(v.days)}`, "r"],
 ${card("Trials", table(["user", "trial", "sent", "result", ["used since", "r"], "last seen"], r.trials.map((t) => [userLink(v, t.id, t.email),
     `<code>${esc(t.kind)}</code>`, when(t.sent_at),
     t.paying && t.free_month ? `${planBadge(t.plan, true)} free month · ${t.cancelling ? `<span class="bad">cancelling</span>, ends` : "renews"} ${date(t.period_end ?? 0).slice(0, 10)}`
+      : t.past_due ? `${planBadge(t.plan, true)} <span class="bad">past due</span>`
       : t.paying ? `${planBadge(t.plan, true)} paid · ${t.cancelling ? `<span class="bad">cancelling</span> · ends ${date(t.period_end ?? 0).slice(0, 10)}` : `renews ${date(t.period_end ?? 0).slice(0, 10)}`}`
       : t.paid_at ? `<span class="bad">paid ${date(t.paid_at).slice(0, 10)}, ended</span>`
       : t.clicks ? `not redeemed · ${plural(t.clicks, "plan view")}` : `<span class="dim">not redeemed</span>`,

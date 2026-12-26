@@ -8,7 +8,8 @@ const PRO = "price_pro", AGENCY = "price_agency";
 
 /** A fake Stripe: checkout sessions and subscriptions, each subscription on one price. */
 function fakeStripe() {
-  const subs = new Map<string, { status: string; price: string; end?: number; cancel?: boolean; onItem?: boolean }>();
+  const subs = new Map<string, { status: string; price: string; end?: number; cancel?: boolean; onItem?: boolean; invoice?: string }>();
+  const invoices = new Map<string, any>();
   const sessions = new Map<string, any>();
   const created: Record<string, string>[] = [];
   const f = (async (u: string, init?: RequestInit) => {
@@ -23,14 +24,15 @@ function fakeStripe() {
     if (path === "checkout/sessions") return json({ data: [...sessions.values()] });
     if (path.startsWith("subscriptions/")) {
       const s = subs.get(path.split("/")[1]!);
-      return s ? json({ status: s.status, cancel_at_period_end: Boolean(s.cancel), ...(s.onItem ? {} : { current_period_end: s.end }),
+      return s ? json({ status: s.status, latest_invoice: s.invoice, cancel_at_period_end: Boolean(s.cancel), ...(s.onItem ? {} : { current_period_end: s.end }),
         items: { data: [{ price: { id: s.price }, ...(s.onItem ? { current_period_end: s.end } : {}) }] } }) : json({ error: { message: "No such subscription" } }, 404);
     }
+    if (path.startsWith("invoices/")) return json(invoices.get(path.split("/")[1]!) ?? { error: { message: "down" } }, invoices.has(path.split("/")[1]!) ? 200 : 500);
     if (path === "billing_portal/configurations") return json({ data: [{ id: "bpc_1", is_default: true }] });
     if (path === "billing_portal/sessions") return json({ url: "https://billing.stripe.test/portal" });
     return json({ error: { message: `unexpected ${path}` } }, 400);
   }) as typeof fetch;
-  return { f, subs, sessions, created };
+  return { f, subs, invoices, sessions, created };
 }
 
 describe("Agency plan billing", () => {
@@ -39,8 +41,9 @@ describe("Agency plan billing", () => {
   const paidCalls: [string, string][] = [];
   const switchCalls: string[] = [];
   const trialCalls: [string, string][] = [];
+  const pastDueCalls: unknown[][] = [];
   const billing = new Billing({ db, baseUrl: "http://x", signingKey: Buffer.alloc(32, 1), fetch: stripe.f, onPaid: (id, p) => { paidCalls.push([id, p]); },
-    onTrial: (id, p) => { trialCalls.push([id, p]); }, onSwitch: (id, from, to) => { switchCalls.push(`${id}:${from}>${to}`); },
+    onTrial: (id, p) => { trialCalls.push([id, p]); }, onPastDue: (...a) => { pastDueCalls.push(a); }, onSwitch: (id, from, to) => { switchCalls.push(`${id}:${from}>${to}`); },
     stripe: { secretKey: "sk", proPriceId: PRO, agencyPriceId: AGENCY, plusPriceId: "price_plus" } });
   let base = "";
   let server: ReturnType<ReturnType<typeof express>["listen"]>;
@@ -133,6 +136,29 @@ describe("Agency plan billing", () => {
     const t = new URL(billing.plansLink("f")).searchParams.get("t");
     expect(billing.verify("plans", t)).toBe("f");
     expect(billing.verify("upgrade", t)).toBeNull();
+  });
+
+  it("a failed renewal keeps the plan, is told once per failure, and clears when Stripe collects or the plan ends", async () => {
+    const owed = (id: string) => (db.prepare("SELECT sub_past_due_at t FROM users WHERE id = ?").get(id) as { t: number | null }).t;
+    const calls = () => pastDueCalls.filter(([id]) => id === "pd");
+    user("pd", "pro", "sub_pd");
+    stripe.invoices.set("in_1", { created: 1_790_000_000, amount_due: 1500, currency: "usd", next_payment_attempt: 1_790_200_000 });
+    stripe.subs.set("sub_pd", { status: "past_due", price: PRO, invoice: "in_1" });
+    await billing.sweep(); await billing.sweep();
+    expect(plan("pd")).toBe("pro");
+    expect(owed("pd")).toBe(1_790_000_000);
+    expect(calls()).toEqual([["pd", "pro", { id: "in_1", amount: 1500, currency: "usd", nextRetry: 1_790_200_000 }]]);
+    stripe.subs.set("sub_pd", { status: "active", price: PRO, invoice: "in_1" });
+    await billing.sweep();
+    expect(owed("pd")).toBeNull();
+    // The next failure is told again, even when Stripe won't give its invoice.
+    stripe.subs.set("sub_pd", { status: "past_due", price: PRO, invoice: "in_gone" });
+    await billing.sweep();
+    expect(owed("pd")).toBeGreaterThan(1_790_000_000);
+    expect(calls()[1]).toEqual(["pd", "pro", { id: "in_gone", amount: null, currency: null, nextRetry: null }]);
+    stripe.subs.set("sub_pd", { status: "canceled", price: PRO });
+    await billing.sweep();
+    expect([plan("pd"), owed("pd")]).toEqual(["free", null]);
   });
 
   it("a $0 checkout (a free-month code) starts the plan as a free month: no paid event or onPaid until a real invoice renews it", async () => {

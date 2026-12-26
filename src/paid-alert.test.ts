@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { openDb, now } from "./db.js";
-import { notifyPaid, notifySwitched, renderPaid } from "./paid-alert.js";
+import { notifyPaid, notifyPastDue, notifySwitched, renderPaid } from "./paid-alert.js";
 
 describe("new-subscriber alert", () => {
   const db = openDb(":memory:");
@@ -36,6 +36,22 @@ describe("new-subscriber alert", () => {
     expect(sent[0].key).toBe("paid:sub_1");
     const broken = (async () => new Response("no", { status: 500 })) as typeof fetch;
     await expect(notifyPaid({ ...d, fetch: broken }, "u1", "pro", "sub_3")).resolves.toBeUndefined();
+  });
+
+  it("mails the operator when a renewal fails, with what's owed and the next retry, never for an internal account", async () => {
+    const { sent, f } = capture();
+    const d = { db, internalEmails: new Set(["op@example.com"]), mail: { apiKey: "k", from: "a@x" }, to: "op@x", adminUrl: "https://admin.x", fetch: f };
+    const inv = { id: "in_1", amount: 1500, currency: "usd", nextRetry: Date.UTC(2026, 11, 27, 9, 22) / 1000 };
+    await notifyPastDue(d, "u1", "pro", inv);
+    await notifyPastDue(d, "me", "pro", inv);
+    await notifyPastDue(d, "u1", "pro", { id: null, amount: null, currency: null, nextRetry: null });
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.body.subject).toBe("Payment failed, Pro: Buyer@example.com");
+    for (const s of ["Owed: 15.00 USD", "Next retry: 2026-12-27 09:22 UTC", "https://dashboard.stripe.com/invoices/in_1", "https://admin.x/users/u1"]) expect(sent[0]!.body.text).toContain(s);
+    expect(sent[0]!.key).toBe("pastdue:in_1");
+    expect(sent[1]!.body.text).toContain("check Stripe");
+    const broken = (async () => new Response("no", { status: 500 })) as typeof fetch;
+    await expect(notifyPastDue({ ...d, fetch: broken }, "u1", "pro", inv)).resolves.toBeUndefined();
   });
 
   it("mails the operator on a switch between paid plans, up or down, never for an internal account", async () => {
