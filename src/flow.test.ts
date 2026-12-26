@@ -2575,6 +2575,8 @@ describe("OAuth + MCP end to end", () => {
     // A check raised and a preview (0.44.1): the Checks and Previews cards, and the preview's account in Recent calls.
     db.prepare("INSERT INTO tool_calls (at, user_id, tool, customer_id, ok, ms, bytes, flags) VALUES (unixepoch(), 'u_cust', 'account_overview', NULL, 1, 5, 10, 'preview:9998887777,conversions_stopped')").run();
     db.prepare("INSERT INTO account_previews (user_id, customer_id, at, kind) VALUES ('u_cust', '9998887777', unixepoch(), 'locked')").run();
+    // The New tools card drops a tool 30 days after its release, so date one now: the seeded 2026-11-23 expired.
+    expect(db.prepare("UPDATE tool_releases SET at = unixepoch() WHERE tool = 'performance_trend'").run().changes).toBe(1);
     const page = await fetch(`${admin}/`, { headers: { cookie } });
     expect(page.status).toBe(200);
     const html = await page.text();
