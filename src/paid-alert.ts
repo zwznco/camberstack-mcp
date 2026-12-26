@@ -105,7 +105,7 @@ export async function notifyPastDue(d: PaidAlertDeps, userId: string, plan: Plan
       ["Next retry", inv.nextRetry ? utc(inv.nextRetry) : "none scheduled that we could read: check Stripe"],
       ["Last used", u?.last_seen_at ? utc(u.last_seen_at) : "never"],
     ];
-    const note = "They keep the plan while Stripe retries. Camberstack doesn't email them about it.";
+    const note = "They keep the plan while Stripe retries, and get the payment_failed email with a link to update their payment method.";
     const links: [string, string][] = [
       ...(inv.id ? [["Invoice in Stripe (why it failed)", `https://dashboard.stripe.com/invoices/${encodeURIComponent(inv.id)}`] as [string, string]] : []),
       ...(d.adminUrl ? [["Open in admin", `${d.adminUrl}/users/${encodeURIComponent(userId)}`] as [string, string]] : []),

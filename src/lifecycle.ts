@@ -29,7 +29,12 @@
  *   plan_switch:<plan>  moved between paid plans in Stripe's billing portal (billing.ts sweep, a plan_events 'switch') after
  *                  pro_welcome → what the new plan covers, where billing lives. Once per plan switched to. Added 2026-11-24: a
  *                  Pro user moved to Agency and got no email, since pro_welcome goes once per user
- * Those three are transactional: sent within a minute (transactional(), every minute), not held for the morning.
+ *   payment_failed:<invoice time>  a renewal payment failed and Stripe is retrying it (users.sub_past_due_at) → they keep the plan
+ *                  for now, and a link to update the payment method. Once per failed renewal, not per retry
+ *   plan_lapsed:<time>  the plan ended because no retry worked (a plan_events 'lapsed'; not when they cancelled) → they're on Free,
+ *                  what that covers, the link to subscribe again. Both added 2026-12-26: the first two failed renewals
+ *                  reached nobody. Unlike the others here, they hold back a nudge or pitch for GAP_DAYS
+ * Those five are transactional: sent within a minute (transactional(), every minute), not held for the morning.
  * The three upgrade emails (limit_reached, paid_limit, change_limit) answer a stop, so they go when the session ends: QUIET
  * after the user's last tool call, in their daytime (DAY_HOURS), within a run (every RUN_EVERY). Held for the next morning
  * they arrived up to a day late and read as out of sync (operator, 2026-11-24). first_steps and check_in are nudges, not
@@ -95,6 +100,8 @@ export interface LifecycleDeps {
   plansLink?: (userId: string) => string | null;
   /** One-click reasons for cancel_feedback (cancel-survey.ts); unset = that email isn't sent. */
   cancelLinks?: (userId: string) => { label: string; url: string }[];
+  /** The user's own Stripe billing portal, through a signed link valid for a week (billing.ts link). */
+  billingLink?: (userId: string) => string | null;
   fetch?: typeof fetch;
   /** Tests pin the time of day. */
   clock?: () => Date;
@@ -130,7 +137,9 @@ function localHour(at: Date, tz: string | null | undefined): number {
   const fmt = (zone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", hourCycle: "h23" }).format(at));
   try { return fmt(tz || FALLBACK_TZ); } catch { return fmt(FALLBACK_TZ); }
 }
-type Kind = "first_steps" | "limit_reached" | "paid_limit" | "change_limit" | "check_in" | "agency_quiet" | "welcome" | "pro_welcome" | "cancel_feedback" | `plan_switch:${string}`;
+type Kind = "first_steps" | "limit_reached" | "paid_limit" | "change_limit" | "check_in" | "agency_quiet" | "welcome" | "pro_welcome" | "cancel_feedback" | `plan_switch:${string}` | `payment_failed:${number}` | `plan_lapsed:${number}`;
+/** A failed payment Stripe has been retrying longer than this isn't news (mail down that long): not sent. */
+const PAYMENT_FAILED_WITHIN = 14 * DAY;
 /** welcome shipped at this time (2026-10-14); everyone who signed up before it never gets one. */
 const WELCOME_SINCE = 1792001873;
 /** A welcome that hasn't gone out a day after signup (mail down that long) is dropped, not sent late. */
@@ -337,12 +346,34 @@ export class Lifecycle {
         AND NOT EXISTS (SELECT 1 FROM email_log e WHERE e.user_id = u.id AND e.kind = 'cancel_feedback')`)
       .all(now() - DAY) as { id: string; email: string; plan: string; sub_period_end: number | null }[])
       .filter((u) => !this.d.internalEmails.has(u.email.toLowerCase())) : [];
-    return await this.deliver(fresh.map((u) => ({ ...u, kind: "welcome" as const, days: 0 })), () => welcome(this.d.baseUrl))
+    const failed = (this.d.db.prepare(`SELECT u.id, u.email, u.plan, u.sub_past_due_at at FROM users u
+      WHERE ${payingSql("u.")} AND u.sub_past_due_at >= ? AND u.email_opt_out = 0
+        AND NOT EXISTS (SELECT 1 FROM email_log e WHERE e.user_id = u.id AND e.kind = 'payment_failed:' || u.sub_past_due_at)`)
+      .all(now() - PAYMENT_FAILED_WITHIN) as { id: string; email: string; plan: string; at: number }[])
+      .filter((u) => !this.d.internalEmails.has(u.email.toLowerCase()));
+    // Still on Free: not someone who has subscribed again since.
+    const lapsed = (this.d.db.prepare(`SELECT u.id, u.email, e.src plan, e.at FROM users u
+      JOIN plan_events e ON e.user_id = u.id AND e.kind = 'lapsed' AND e.at >= ?
+      WHERE u.plan = 'free' AND u.email_opt_out = 0
+        AND NOT EXISTS (SELECT 1 FROM email_log s WHERE s.user_id = u.id AND s.kind = 'plan_lapsed:' || e.at)`)
+      .all(now() - DAY) as { id: string; email: string; plan: string; at: number }[])
+      .filter((u) => !this.d.internalEmails.has(u.email.toLowerCase()));
+    return await this.deliver(failed.map((u) => ({ ...u, kind: `payment_failed:${u.at}` as const, days: 0 })),
+        (u) => paymentFailed(this.d.baseUrl, u.plan, this.d.billingLink?.(u.id) ?? null))
+      + await this.deliver(lapsed.map((u) => ({ ...u, kind: `plan_lapsed:${u.at}` as const, days: 0 })),
+        (u) => planLapsed(this.d.baseUrl, u.plan, this.resubscribeLink(u.id, u.plan)))
+      + await this.deliver(fresh.map((u) => ({ ...u, kind: "welcome" as const, days: 0 })), () => welcome(this.d.baseUrl))
       + await this.deliver(cancelling.map((u) => ({ ...u, kind: "cancel_feedback" as const, days: 0 })),
         (u) => cancelFeedback(this.d.baseUrl, u.plan, u.sub_period_end, this.d.cancelLinks!(u.id)))
       + await this.deliver(pros.map((u) => ({ ...u, kind: "pro_welcome" as const, days: 0 })), (u) => proWelcome(this.d.baseUrl, u.plan))
       + await this.deliver(switched.map((u) => ({ ...u, kind: `plan_switch:${u.plan}` as const, days: 0 })),
         (u) => planSwitch(this.d.baseUrl, u.src.split(">")[0]!, u.plan));
+  }
+
+  /** The upgrade link for the plan they had. */
+  private resubscribeLink(userId: string, plan: string): string | null {
+    const link = plan === "plus" ? this.d.plusLink : plan === "agency" ? this.d.agencyLink : plan === "agency75" ? this.d.agency75Link : this.d.upgradeLink;
+    return link?.(userId) ?? null;
   }
 
   /** Logs before sending (at most once, even if a send is retried by a crash); a failed send is unlogged to retry. */
@@ -412,6 +443,8 @@ export class Lifecycle {
     await this.send(to, proWelcome(this.d.baseUrl, "pro"), "preview");
     await this.send(to, proWelcome(this.d.baseUrl, "plus"), "preview");
     await this.send(to, planSwitch(this.d.baseUrl, "pro", "agency"), "preview");
+    await this.send(to, paymentFailed(this.d.baseUrl, "pro", `${this.d.baseUrl}/account`), "preview");
+    await this.send(to, planLapsed(this.d.baseUrl, "pro", `${this.d.baseUrl}/account?upgrade=1`), "preview");
   }
 
   mount(app: Express, page: (title: string, body: string) => string): void {
@@ -791,5 +824,63 @@ Camberstack`,
       + p(`<strong>${name} covers:</strong> ${covers}.${useHtml}`)
       + p(`<strong>Billing:</strong> ${billing} <a href="${base}/account">your account page</a>.`)
       + p("If anything doesn't work the way you expected, just reply. I read every email.") + p("Adam<br>Camberstack")),
+  };
+}
+
+/**
+ * payment_failed: a renewal didn't go through and Stripe is retrying. Says what to do and that nothing is lost yet. No reason
+ * (the bank's business) and no date (Stripe picks each retry). The link expires in a week, so the account page is named too.
+ */
+function paymentFailed(base: string, plan: string, link: string | null) {
+  const name = planLabel(plan), url = link ?? `${base}/account`;
+  const what = `The renewal payment for your Camberstack ${name} plan (${planPrice(plan)}) didn't go through.`;
+  const keep = `You still have ${name}. We'll try the payment again automatically over the coming days, so if you've sorted it out already, there's nothing to do.`;
+  const after = `If none of the tries work, your plan moves to Free. Nothing in your Google Ads account changes either way.`;
+  const later = link ? "That link works for 7 days. After that, use Manage billing on your account page" : "";
+  const help = "If something looks wrong, or you meant to cancel, just reply. I read every email.";
+  return {
+    subject: `Your Camberstack ${name} payment didn't go through`,
+    text: `Hi,
+
+${what}
+
+${keep}
+
+To use another card or payment method, update it here:
+${url}
+${later ? `\n${later}:\n${base}/account\n` : ""}
+${after}
+
+${help}
+
+Adam
+Camberstack`,
+    html: wrap(p("Hi,") + p(what) + p(keep) + p(`To use another card or payment method, <a href="${url}">update it here</a>.`
+      + (later ? ` ${later.replace("your account page", `<a href="${base}/account">your account page</a>`)}.` : "")) + p(after) + p(help) + p("Adam<br>Camberstack")),
+  };
+}
+
+/** plan_lapsed: every retry failed and the plan ended. What Free covers, and the way back; no discount, no pitch. */
+function planLapsed(base: string, plan: string, link: string | null) {
+  const name = planLabel(plan), url = link ?? `${base}/account`;
+  const what = `Your Camberstack ${name} plan has ended because the renewal payment didn't go through. You're on the Free plan now.`;
+  const free = `Free covers 1 Google Ads account and ${freeChanges()}${changeCap() ? `, counting the ones you made on ${name}` : ""}. Nothing in your Google Ads account changed.`;
+  const help = "If you think this is a mistake, just reply. I read every email.";
+  return {
+    subject: `Your Camberstack ${name} plan has ended`,
+    text: `Hi,
+
+${what}
+
+${free}
+
+To get ${name} back (${planPrice(plan)}):
+${url}
+
+${help}
+
+Adam
+Camberstack`,
+    html: wrap(p("Hi,") + p(what) + p(free) + p(`<a href="${url}">Get ${name} back</a> (${planPrice(plan)}).`) + p(help) + p("Adam<br>Camberstack")),
   };
 }

@@ -599,6 +599,46 @@ describe("plan_switch (transactional)", () => {
   });
 });
 
+describe("failed payments (transactional)", () => {
+  const add = (db: any, id: string, plan: string, o: { pastDue?: number; optOut?: number } = {}) =>
+    db.prepare("INSERT INTO users (id, google_sub, email, enc_refresh, created_at, plan, stripe_sub, sub_past_due_at, email_opt_out) VALUES (?, ?, ?, 'x', ?, ?, ?, ?, ?)")
+      .run(id, `g-${id}`, `${id}@example.com`, now() - 40 * DAY, plan, `sub_${id}`, o.pastDue ?? null, o.optOut ?? 0);
+  const welcomed = (db: any, id: string) => db.prepare("INSERT INTO email_log (user_id, kind, sent_at) VALUES (?, 'pro_welcome', ?)").run(id, now() - 30 * DAY);
+
+  it("payment_failed goes once per failed renewal, with the billing link, and says they keep the plan", async () => {
+    const { db, lc, sent } = setup(undefined, { billingLink: (u) => `https://camberstack.io/billing?t=${u}.sig` });
+    add(db, "owes", "pro", { pastDue: now() - 3600 }); add(db, "fine", "pro"); add(db, "me", "pro", { pastDue: now() - 3600 });
+    add(db, "out", "pro", { pastDue: now() - 3600, optOut: 1 }); add(db, "old", "pro", { pastDue: now() - 20 * DAY });
+    add(db, "free", "free", { pastDue: now() - 3600 });
+    for (const id of ["owes", "fine", "me", "out", "old"]) welcomed(db, id);
+    expect(await lc.transactional()).toBe(1);
+    expect(sent[0].to).toEqual(["owes@example.com"]);
+    expect(sent[0].subject).toBe("Your Camberstack Pro payment didn't go through");
+    for (const s of ["You still have Pro", "$15/month", "https://camberstack.io/billing?t=owes.sig", "https://camberstack.io/account"]) expect(sent[0].text).toContain(s);
+    expect(sent[0].html).toContain('href="https://camberstack.io/billing?t=owes.sig"');
+    expect(await lc.transactional()).toBe(0);
+    db.prepare("UPDATE users SET sub_past_due_at = ? WHERE id = 'owes'").run(now() - 60);  // next month's renewal fails too
+    expect(await lc.transactional()).toBe(1);
+  });
+
+  it("plan_lapsed goes once when the plan ended unpaid, links the plan they had, and not after they subscribed again", async () => {
+    setChangeCap(10);
+    try {
+      const { db, lc, sent } = setup(undefined, { plusLink: (u) => `https://camberstack.io/plus?t=${u}.sig` });
+      const lapsed = (id: string, plan: string, ago = 60) => db.prepare("INSERT INTO plan_events (user_id, kind, src, at) VALUES (?, 'lapsed', ?, ?)").run(id, plan, now() - ago);
+      add(db, "ended", "free"); lapsed("ended", "agency"); add(db, "plus", "free"); lapsed("plus", "plus");
+      add(db, "back", "pro"); welcomed(db, "back"); lapsed("back", "pro");
+      add(db, "stale", "free"); lapsed("stale", "pro", 2 * DAY); add(db, "me", "free"); lapsed("me", "pro");
+      expect(await lc.transactional()).toBe(2);
+      const m = sent.find((x) => x.to[0] === "ended@example.com");
+      expect(m.subject).toBe("Your Camberstack Agency plan has ended");
+      for (const s of ["You're on the Free plan now", "10 applied changes every 30 days, counting the ones you made on Agency", "https://camberstack.io/agency?t=ended.sig"]) expect(m.text).toContain(s);
+      expect(sent.find((x) => x.to[0] === "plus@example.com").text).toContain("https://camberstack.io/plus?t=plus.sig");
+      expect(await lc.transactional()).toBe(0);
+    } finally { setChangeCap(null); }
+  });
+});
+
 describe("welcome (transactional)", () => {
   it("goes once to a Free user who just signed up, never to earlier signups, Pro, internal or disconnected users", async () => {
     const { db, lc, sent, user } = setup(() => new Date("2026-10-14T03:00:00Z"));  // any hour

@@ -1,3 +1,6 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import express from "express";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -8,7 +11,7 @@ const PRO = "price_pro", AGENCY = "price_agency";
 
 /** A fake Stripe: checkout sessions and subscriptions, each subscription on one price. */
 function fakeStripe() {
-  const subs = new Map<string, { status: string; price: string; end?: number; cancel?: boolean; onItem?: boolean; invoice?: string }>();
+  const subs = new Map<string, { status: string; price: string; end?: number; cancel?: boolean; onItem?: boolean; invoice?: string; reason?: string }>();
   const invoices = new Map<string, any>();
   const sessions = new Map<string, any>();
   const created: Record<string, string>[] = [];
@@ -24,7 +27,7 @@ function fakeStripe() {
     if (path === "checkout/sessions") return json({ data: [...sessions.values()] });
     if (path.startsWith("subscriptions/")) {
       const s = subs.get(path.split("/")[1]!);
-      return s ? json({ status: s.status, latest_invoice: s.invoice, cancel_at_period_end: Boolean(s.cancel), ...(s.onItem ? {} : { current_period_end: s.end }),
+      return s ? json({ status: s.status, latest_invoice: s.invoice, cancellation_details: { reason: s.reason ?? null }, cancel_at_period_end: Boolean(s.cancel), ...(s.onItem ? {} : { current_period_end: s.end }),
         items: { data: [{ price: { id: s.price }, ...(s.onItem ? { current_period_end: s.end } : {}) }] } }) : json({ error: { message: "No such subscription" } }, 404);
     }
     if (path.startsWith("invoices/")) return json(invoices.get(path.split("/")[1]!) ?? { error: { message: "down" } }, invoices.has(path.split("/")[1]!) ? 200 : 500);
@@ -159,6 +162,22 @@ describe("Agency plan billing", () => {
     stripe.subs.set("sub_pd", { status: "canceled", price: PRO });
     await billing.sweep();
     expect([plan("pd"), owed("pd")]).toEqual(["free", null]);
+  });
+
+  it("records a plan that ended for want of payment as lapsed, and one the user cancelled not", async () => {
+    const lapsed = () => (db.prepare("SELECT user_id, src FROM plan_events WHERE kind = 'lapsed' AND user_id LIKE 'l_%' ORDER BY user_id").all() as { user_id: string; src: string }[]).map((e) => `${e.user_id}:${e.src}`);
+    for (const id of ["l_retries", "l_unpaid", "l_pastdue", "l_cancelled", "l_gaveup"]) { user(id, "pro", `sub_${id}`); stripe.subs.set(`sub_${id}`, { status: "active", price: PRO }); }
+    for (const id of ["l_pastdue", "l_gaveup"]) stripe.subs.set(`sub_${id}`, { status: "past_due", price: PRO });
+    await billing.sweep();
+    expect(lapsed()).toEqual([]);
+    stripe.subs.set("sub_l_retries", { status: "canceled", price: PRO, reason: "payment_failed" });
+    stripe.subs.set("sub_l_unpaid", { status: "unpaid", price: PRO });
+    stripe.subs.delete("sub_l_pastdue");                                                                // gone from Stripe while past due
+    stripe.subs.set("sub_l_cancelled", { status: "canceled", price: PRO, reason: "cancellation_requested" });
+    stripe.subs.set("sub_l_gaveup", { status: "canceled", price: PRO, reason: "cancellation_requested" });  // cancelled while past due
+    await billing.sweep(); await billing.sweep();
+    expect(lapsed()).toEqual(["l_pastdue:pro", "l_retries:pro", "l_unpaid:pro"]);
+    expect(["l_retries", "l_unpaid", "l_pastdue", "l_cancelled", "l_gaveup"].map(plan)).toEqual(Array(5).fill("free"));
   });
 
   it("a $0 checkout (a free-month code) starts the plan as a free month: no paid event or onPaid until a real invoice renews it", async () => {
@@ -299,5 +318,22 @@ describe("Agency plan in a session", () => {
     expect([top.planName, top.accountLimit]).toEqual(["agency75", 75]);
     expect(top.plan()).toMatchObject({ plan: "agency75", accounts_included: 75, manage_billing: "http://x/billing/t2" });
     expect(top.plan()).not.toHaveProperty("agency75_upgrade_url");
+  });
+});
+
+describe("plan_events kinds", () => {
+  it("adds 'lapsed' to a database from before it, keeping its events", () => {
+    const file = path.join(mkdtempSync(path.join(tmpdir(), "cs-pe-")), "t.sqlite");
+    const old = openDb(file);
+    old.exec(`DROP TABLE plan_events; CREATE TABLE plan_events (user_id TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('upgrade_click','plans_view','paid','switch')), src TEXT, at INTEGER NOT NULL);
+      INSERT INTO plan_events VALUES ('a', 'paid', 'sub_1', 5), ('a', 'switch', 'pro>agency', 6);`);
+    old.close();
+    openDb(file).close();
+    const db = openDb(file);  // a second boot (the other color) leaves it alone
+    db.prepare("INSERT INTO plan_events (user_id, kind, src, at) VALUES ('a', 'lapsed', 'pro', 7)").run();
+    expect(db.prepare("SELECT kind, src, at FROM plan_events ORDER BY at").all()).toEqual([
+      { kind: "paid", src: "sub_1", at: 5 }, { kind: "switch", src: "pro>agency", at: 6 }, { kind: "lapsed", src: "pro", at: 7 }]);
+    db.close();
   });
 });

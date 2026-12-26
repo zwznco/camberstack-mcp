@@ -156,7 +156,7 @@ CREATE TABLE IF NOT EXISTS tool_releases (
 
 CREATE TABLE IF NOT EXISTS plan_events (
   user_id  TEXT NOT NULL,
-  kind     TEXT NOT NULL CHECK (kind IN ('upgrade_click','plans_view','paid','switch')),
+  kind     TEXT NOT NULL CHECK (kind IN ('upgrade_click','plans_view','paid','switch','lapsed')),
   src      TEXT,
   at       INTEGER NOT NULL
 );
@@ -354,14 +354,15 @@ export function openDb(dataDir: string): DB {
       ALTER TABLE ad_conversions_new RENAME TO ad_conversions;
       COMMIT;`);
   }
-  // plan_events.kind gained 'switch' (2026-11-24: a move between paid plans in Stripe's portal, src '<from>><to>'). Rebuilt
+  // plan_events.kind gained 'switch' (2026-11-24: a move between paid plans in Stripe's portal, src '<from>><to>'), then 'lapsed'
+  // (2026-12-26: a plan that ended because its payment failed, src the plan). Rebuilt
   // like ad_conversions above, since SQLite can't alter a CHECK.
   const pe = (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'plan_events'").get() as { sql: string } | undefined)?.sql ?? "";
-  if (pe && !pe.includes("'switch'")) {
+  if (pe && !pe.includes("'lapsed'")) {
     db.exec(`BEGIN;
       CREATE TABLE plan_events_new (
         user_id  TEXT NOT NULL,
-        kind     TEXT NOT NULL CHECK (kind IN ('upgrade_click','plans_view','paid','switch')),
+        kind     TEXT NOT NULL CHECK (kind IN ('upgrade_click','plans_view','paid','switch','lapsed')),
         src      TEXT,
         at       INTEGER NOT NULL
       );

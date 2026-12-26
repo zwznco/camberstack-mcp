@@ -87,7 +87,7 @@ export class Billing {
   static src(q: unknown): LinkSrc | null { return SRCS.has(String(q)) ? String(q) as LinkSrc : null; }
 
   /** One paywall funnel step (db.ts plan_events). Never throws: tracking must not break a page. */
-  track(userId: string, kind: "upgrade_click" | "plans_view" | "paid" | "switch", src: string | null = null): void {
+  track(userId: string, kind: "upgrade_click" | "plans_view" | "paid" | "switch" | "lapsed", src: string | null = null): void {
     try {
       this.d.db.prepare("INSERT INTO plan_events (user_id, kind, src, at) VALUES (?, ?, ?, ?)").run(userId, kind, src, now());
     } catch { /* best effort */ }
@@ -160,6 +160,14 @@ export class Billing {
     try {
       this.d.onPastDue?.(userId, plan, { id, amount: inv?.amount_due ?? null, currency: inv?.currency ?? null, nextRetry: inv?.next_payment_attempt ?? null });
     } catch { /* an alert must not break the sweep */ }
+  }
+
+  /** Did a subscription that ended end for want of payment? Someone who cancelled, past due or not, already knows. */
+  private lapsed(userId: string, sub: any): boolean {
+    const reason = sub?.cancellation_details?.reason;
+    if (reason === "cancellation_requested") return false;
+    return sub?.status === "unpaid" || reason === "payment_failed"
+      || Boolean((this.d.db.prepare("SELECT sub_past_due_at t FROM users WHERE id = ?").get(userId) as { t: number | null } | undefined)?.t);
   }
 
   /** The first real payment on a subscription: one paid event (its id in src), and onPaid (ad conversion, operator alert). */
@@ -251,6 +259,8 @@ export class Billing {
         this.track(p.id, "switch", `${p.plan}>${plan}`);
         try { this.d.onSwitch?.(p.id, p.plan, plan); } catch { /* an alert must not break the sweep */ }
       }
+      // Ended because the payment never came, not because they cancelled: lifecycle.ts's plan_lapsed email reads it.
+      if (plan === "free" && this.lapsed(p.id, sub)) this.track(p.id, "lapsed", p.plan);
       if (plan !== p.plan) this.d.db.prepare(`UPDATE users SET plan = ?${plan === "free" ? ", paid_ended_at = ?, sub_past_due_at = NULL" : ""} WHERE id = ?`)
         .run(...(plan === "free" ? [plan, now(), p.id] : [plan, p.id]));
       if (plan !== "free") { this.savePeriod(p.id, sub); this.convertTrial(p.id, plan, p.stripe_sub, sub); await this.trackPastDue(p.id, plan, sub); }

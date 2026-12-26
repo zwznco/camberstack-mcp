@@ -103,6 +103,7 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
     plusLink: (userId) => billing.link("plus", userId, "email"),
     plansLink: (userId) => billing.plansLink(userId, "email"),
     cancelLinks: (userId) => cancelSurvey.links(userId),
+    billingLink: (userId) => billing.link("billing", userId),
   });
   // Same key as unsubscribe links (a different message is signed), so no new secret.
   const survey = new Survey({ db, baseUrl: cfg.baseUrl, signingKey: lifecycleSigningKey(cfg.encryptionKey) });
