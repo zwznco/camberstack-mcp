@@ -14,6 +14,7 @@ import { payingSql } from "./plans.js";
 import { decrypt } from "./crypto.js";
 import { revokeGoogleToken } from "./google.js";
 import { clearGoogleCache } from "./session.js";
+import { endConnection } from "./disconnects.js";
 
 export const GRANT_DAYS = 182;
 export const ACCOUNT_DAYS = 730;
@@ -44,7 +45,7 @@ export async function retain(d: RetentionDeps, t = now()): Promise<{ grants: num
   for (const u of stale) {
     // Best effort: Google has most likely invalidated it already, and the token is deleted either way.
     await revoke(decrypt(d.encryptionKey, u.enc_refresh)).catch(() => {});
-    d.db.prepare("UPDATE users SET enc_refresh = NULL WHERE id = ?").run(u.id);
+    endConnection(d.db, u.id, "idle");
     d.db.prepare("DELETE FROM tokens WHERE user_id = ?").run(u.id);
     clearGoogleCache(u.id);
   }

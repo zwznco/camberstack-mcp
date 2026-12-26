@@ -2,6 +2,7 @@
  * Everything one connected user can do, independent of MCP. The MCP tools in tools.ts are thin
  * wrappers over these methods, which keeps them testable with a fake Ads client.
  */
+import { endConnection, type DisconnectHow } from "./disconnects.js";
 import { randomUUID } from "node:crypto";
 import { nextStep } from "./unreadable.js";
 import type { DB, ProposalRow, UserRow } from "./db.js";
@@ -354,7 +355,7 @@ export class UserSession {
       return t.access_token;
     } catch (e) {
       if ((e as { revoked?: boolean }).revoked) {
-        this.forgetGoogle();
+        this.forgetGoogle("revoked", (e as { detail?: string | null }).detail);
         throw new NotConnectedError("Google access was revoked. Reconnect Camberstack in your AI app.");
       }
       throw e;
@@ -2513,8 +2514,8 @@ export class UserSession {
     return { rows, window: cw, note: cw[0] > w.after[0] ? `Other changes checked from ${cw[0]}: Google's change log only reaches back 30 days.` : undefined };
   }
 
-  private forgetGoogle(): void {
-    this.deps.db.prepare("UPDATE users SET enc_refresh = NULL WHERE id = ?").run(this.user.id);
+  private forgetGoogle(how: DisconnectHow, detail?: string | null): void {
+    endConnection(this.deps.db, this.user.id, how, detail);
     clearGoogleCache(this.user.id);
   }
 
@@ -2525,9 +2526,9 @@ export class UserSession {
   }
 
   /** Revoke at Google, forget the refresh token and every token we issued. Change history is kept. */
-  async disconnect() {
+  async disconnect(how: "tool" | "account_page" = "tool") {
     if (this.user.enc_refresh) await revokeGoogleToken(decrypt(this.deps.encryptionKey, this.user.enc_refresh));
-    this.forgetGoogle();
+    this.forgetGoogle(how);
     this.deps.db.prepare("DELETE FROM tokens WHERE user_id = ?").run(this.user.id);
     return { disconnected: true, note: "Google access revoked and stored credentials deleted. To delete your change history too, email adam@camberstack.io." };
   }

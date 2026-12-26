@@ -9,6 +9,7 @@ import { checksReport, previewsReport } from "./checks.js";
 import { newToolsReport } from "./new-tools.js";
 import { historyReport } from "./history.js";
 import { cancelReasons } from "./cancel-survey.js";
+import { recentDisconnects } from "./disconnects.js";
 import type { DB, Q } from "./db.js";
 import { DEMO_CID } from "./demo.js";
 import { GA_TARGET } from "./ga4-changes.js";
@@ -190,6 +191,8 @@ export function buildReport(db: DB, o: ReportOptions) {
   return {
     /** Why subscribers cancelled: each user's latest one-click reason from cancel_feedback (cancel-survey.ts). */
     cancelReasons: cancelReasons(db, o.exclude),
+    /** Connections that ended, how, and the reason given on the account page (disconnects.ts). */
+    disconnects: recentDisconnects(db, o.exclude),
     days: o.days,
     excluded: ex.length,
     funnel: { window: stage(since), all: stage(0) },

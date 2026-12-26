@@ -34,7 +34,11 @@
  *   plan_lapsed:<time>  the plan ended because no retry worked (a plan_events 'lapsed'; not when they cancelled) → they're on Free,
  *                  what that covers, the link to subscribe again. Both added 2026-12-26: the first two failed renewals
  *                  reached nobody. Unlike the others here, they hold back a nudge or pitch for GAP_DAYS
- * Those five are transactional: sent within a minute (transactional(), every minute), not held for the morning.
+ *   access_lost:<time>  Google refused their stored token (disconnects.ts 'revoked') and a day later they haven't connected again →
+ *                  it can't reach their account until they do, and how. Never to someone who disconnected themselves. In their
+ *                  daytime, not held by GAP_DAYS (nothing works until they act), at most once per ACCESS_LOST_EVERY. It holds
+ *                  the others back. Added 2026-12-26: a user with 1,535 calls lost access and nothing told them outside the app
+ * The five before access_lost are transactional: sent within a minute (transactional(), every minute), not held for the morning.
  * The three upgrade emails (limit_reached, paid_limit, change_limit) answer a stop, so they go when the session ends: QUIET
  * after the user's last tool call, in their daytime (DAY_HOURS), within a run (every RUN_EVERY). Held for the next morning
  * they arrived up to a day late and read as out of sync (operator, 2026-11-24). first_steps and check_in are nudges, not
@@ -137,7 +141,10 @@ function localHour(at: Date, tz: string | null | undefined): number {
   const fmt = (zone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", hourCycle: "h23" }).format(at));
   try { return fmt(tz || FALLBACK_TZ); } catch { return fmt(FALLBACK_TZ); }
 }
-type Kind = "first_steps" | "limit_reached" | "paid_limit" | "change_limit" | "check_in" | "agency_quiet" | "welcome" | "pro_welcome" | "cancel_feedback" | `plan_switch:${string}` | `payment_failed:${number}` | `plan_lapsed:${number}`;
+type Kind = "first_steps" | "limit_reached" | "paid_limit" | "change_limit" | "check_in" | "agency_quiet" | "welcome" | "pro_welcome" | "cancel_feedback" | `plan_switch:${string}` | `payment_failed:${number}` | `plan_lapsed:${number}` | `access_lost:${number}`;
+/** access_lost waits a day (most reconnect at once), and isn't sent once the loss is a week old. */
+const ACCESS_LOST = { after: DAY, within: 7 * DAY };
+const ACCESS_LOST_EVERY = 30 * DAY;
 /** A failed payment Stripe has been retrying longer than this isn't news (mail down that long): not sent. */
 const PAYMENT_FAILED_WITHIN = 14 * DAY;
 /** welcome shipped at this time (2026-10-14); everyone who signed up before it never gets one. */
@@ -286,7 +293,21 @@ export class Lifecycle {
   /** Every RUN_EVERY (server.ts). */
   async run(): Promise<number> {
     if (!this.d.mail) return 0;
-    return this.deliver(this.due(), (u) => this.render(u));
+    // First, so due() sees it in email_log and doesn't send the same user a nudge in this run.
+    const lost = await this.deliver(this.accessLost(), (u) => accessLost(this.d.baseUrl, u.at, u.time_zone));
+    return lost + await this.deliver(this.due(), (u) => this.render(u));
+  }
+
+  /** Users whose latest ending was Google refusing the token, still not connected, whatever their plan. */
+  private accessLost() {
+    const t = now(), at = this.d.clock?.() ?? new Date();
+    return (this.d.db.prepare(`SELECT u.id, u.email, u.time_zone, x.at FROM users u
+      JOIN disconnects x ON x.id = (SELECT id FROM disconnects l WHERE l.user_id = u.id ORDER BY l.at DESC, l.id DESC LIMIT 1)
+      WHERE u.enc_refresh IS NULL AND u.email_opt_out = 0 AND x.how = 'revoked' AND x.at BETWEEN ? AND ?
+        AND NOT EXISTS (SELECT 1 FROM email_log e WHERE e.user_id = u.id AND e.kind LIKE 'access_lost:%' AND e.sent_at > ?)`)
+      .all(t - ACCESS_LOST.within, t - ACCESS_LOST.after, t - ACCESS_LOST_EVERY) as { id: string; email: string; time_zone: string | null; at: number }[])
+      .filter((u) => { const h = localHour(at, u.time_zone); return h >= DAY_HOURS.from && h < DAY_HOURS.to && !this.d.internalEmails.has(u.email.toLowerCase()); })
+      .map((u) => ({ ...u, kind: `access_lost:${u.at}` as const, days: 0 }));
   }
 
   /** What sendNow would send this user: kind and email, nothing logged or sent (lifecycle-send.ts's dry run). */
@@ -445,6 +466,7 @@ export class Lifecycle {
     await this.send(to, planSwitch(this.d.baseUrl, "pro", "agency"), "preview");
     await this.send(to, paymentFailed(this.d.baseUrl, "pro", `${this.d.baseUrl}/account`), "preview");
     await this.send(to, planLapsed(this.d.baseUrl, "pro", `${this.d.baseUrl}/account?upgrade=1`), "preview");
+    await this.send(to, accessLost(this.d.baseUrl, now() - DAY, null), "preview");
   }
 
   mount(app: Express, page: (title: string, body: string) => string): void {
@@ -831,6 +853,23 @@ Camberstack`,
  * payment_failed: a renewal didn't go through and Stripe is retrying. Says what to do and that nothing is lost yet. No reason
  * (the bank's business) and no date (Stripe picks each retry). The link expires in a week, so the account page is named too.
  */
+/** access_lost: Google refused the stored token. What stopped, that nothing in their account changed, and how to connect again. */
+function accessLost(base: string, at: number, tz: string | null) {
+  const on = (zone: string) => new Date(at * 1000).toLocaleDateString("en-US", { month: "long", day: "numeric", timeZone: zone });
+  let day: string;
+  try { day = on(tz || FALLBACK_TZ); } catch { day = on(FALLBACK_TZ); }
+  // The day we found out, not the day it happened: it shows only on their next call, up to weeks later (21 days for one user).
+  const what = `Google is no longer accepting Camberstack's access to your Google account. We found out on ${day}, when your AI app last tried to use it. Until you connect again, Camberstack can't read or change anything there.`;
+  const why = "This usually means Camberstack was removed in your Google account's settings, or your company's Google Workspace has a rule that ended its access. Nothing in your Google Ads account changed because of it.";
+  const how = "To connect again, ask Camberstack something in your AI app and sign in with Google when it asks. If it doesn't ask, disconnect Camberstack in the app's settings and connect it again.";
+  const kept = "Your plan and change history are still here.";
+  const meant = "If you removed it on purpose, there's nothing to do. If you didn't, or it won't reconnect, just reply. I read every email.";
+  return {
+    subject: "Camberstack lost access to your Google account",
+    text: `Hi,\n\n${what}\n\n${why}\n\n${how} ${kept}\n\nSetup steps for each app: ${base}/docs\n\n${meant}\n\nAdam\nCamberstack`,
+    html: wrap(p("Hi,") + p(what) + p(why) + p(`${how} ${kept}`) + p(`<a href="${base}/docs">Setup steps for each app</a>`) + p(meant) + p("Adam<br>Camberstack")),
+  };
+}
 function paymentFailed(base: string, plan: string, link: string | null) {
   const name = planLabel(plan), url = link ?? `${base}/account`;
   const what = `The renewal payment for your Camberstack ${name} plan (${planPrice(plan)}) didn't go through.`;

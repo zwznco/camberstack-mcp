@@ -26,6 +26,7 @@ import { retain } from "./retention.js";
 import { Announcements } from "./announce.js";
 import { Survey, recordLocale } from "./survey.js";
 import { CancelSurvey } from "./cancel-survey.js";
+import { DisconnectSurvey } from "./disconnects.js";
 import { PaySurvey } from "./pay-survey.js";
 import { CHANGELOG } from "./changelog.js";
 import { aboutPage, changelogPage, docsPage, errorPage, infoPage, surveyPage, homePage, chatgptGuidePage, chatgptGuidePagePt, chatgptGuidePageEs, claudeGuidePage, geminiGuidePage, adsMcpServersPage, llmsTxt, merchantCenterPage, analyticsPage, tagManagerPage, plansPage, privacyPage, robotsTxt, searchConsolePage, SITEMAP_PATHS, sitemapXml, termsPage, toolsPage } from "./pages.js";
@@ -94,6 +95,9 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
   const cancelSurvey = new CancelSurvey({ db, baseUrl: cfg.baseUrl, signingKey: lifecycleSigningKey(cfg.encryptionKey),
     submit: (email, message) => submitFeedback({ db, mailFetch: overrides.mailFetch, operator,
       mail: cfg.mail && { apiKey: cfg.mail.apiKey, from: cfg.mail.from, replyTo: cfg.mail.replyTo } }, email, "other", message, "cancellation email") });
+  const disconnectSurvey = new DisconnectSurvey({ db, signingKey: lifecycleSigningKey(cfg.encryptionKey),
+    submit: (email, message) => submitFeedback({ db, mailFetch: overrides.mailFetch, operator,
+      mail: cfg.mail && { apiKey: cfg.mail.apiKey, from: cfg.mail.from, replyTo: cfg.mail.replyTo } }, email, "other", message, "disconnect page") });
   const lifecycle = new Lifecycle({
     db, baseUrl: cfg.baseUrl, mail: cfg.mail, fetch: overrides.mailFetch, internalEmails,
     signingKey: lifecycleSigningKey(cfg.encryptionKey),
@@ -222,7 +226,9 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
     // The account page's buttons come from the same plan() as the billing tool; label their clicks "account", not "tool".
     session: (userId, o) => UserSession.load(accountDeps, userId, o),
     adminUrl: cfg.adminUrl,
+    whyDisconnect: (userId) => disconnectSurvey.form(userId),
   });
+  disconnectSurvey.mount(app, info);
   const feedbackDeps = {
     db, google: cfg.google, baseUrl: cfg.baseUrl, fetch: overrides.fetch, mailFetch: overrides.mailFetch,
     mail: cfg.mail && { apiKey: cfg.mail.apiKey, from: cfg.mail.from, replyTo: cfg.mail.replyTo }, operator: cfg.feedbackTo ?? cfg.mail?.replyTo ?? "adam@camberstack.io",

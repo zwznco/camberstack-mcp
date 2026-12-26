@@ -154,6 +154,16 @@ CREATE TABLE IF NOT EXISTS tool_releases (
   at       INTEGER NOT NULL
 );
 
+-- When a user's Google connection ended, and how (disconnects.ts, 2026-12-26). Reconnecting leaves the row.
+CREATE TABLE IF NOT EXISTS disconnects (
+  id       INTEGER PRIMARY KEY,
+  user_id  TEXT NOT NULL,
+  at       INTEGER NOT NULL,
+  how      TEXT NOT NULL,     -- account_page | tool | revoked | idle
+  detail   TEXT               -- revoked: Google's error_description and error_subtype, e.g. "Token has been expired or revoked."
+);
+CREATE INDEX IF NOT EXISTS disconnects_user ON disconnects(user_id, at);
+
 CREATE TABLE IF NOT EXISTS plan_events (
   user_id  TEXT NOT NULL,
   kind     TEXT NOT NULL CHECK (kind IN ('upgrade_click','plans_view','paid','switch','lapsed')),
@@ -285,7 +295,12 @@ export function openDb(dataDir: string): DB {
   const db = new Database(path);
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
+  const had = (t: string) => !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(t);
+  const newDisconnects = had("tool_calls") && !had("disconnects");
   db.exec(SCHEMA);
+  // Endings from before the table: only the ones Google refused left a trace (their last call's error), for users still off.
+  if (newDisconnects) db.exec(`INSERT INTO disconnects (user_id, at, how) SELECT u.id, max(c.at), 'revoked' FROM users u
+    JOIN tool_calls c ON c.user_id = u.id AND c.error LIKE '%Google access was revoked%' WHERE u.enc_refresh IS NULL GROUP BY u.id`);
   // Columns added after launch; CREATE TABLE IF NOT EXISTS won't add them to an existing table.
   const cols = new Set((db.prepare("PRAGMA table_info(users)").all() as { name: string }[]).map((c) => c.name));
   if (!cols.has("stripe_customer")) db.exec("ALTER TABLE users ADD COLUMN stripe_customer TEXT");

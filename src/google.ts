@@ -227,6 +227,14 @@ export async function exchangeGoogleCode(
   return (await res.json()) as GoogleTokenResponse;
 }
 
+/** Google's own words for refusing a token (error_description, error_subtype), kept with the ending (disconnects.ts); null if it gave none. */
+function refusal(body: string): string | null {
+  try {
+    const b = JSON.parse(body) as { error_description?: unknown; error_subtype?: unknown };
+    return [b.error_description, b.error_subtype].filter((x) => typeof x === "string" && x).join(" · ").slice(0, 300) || null;
+  } catch { return null; }
+}
+
 export async function refreshGoogleToken(creds: GoogleCreds, refreshToken: string): Promise<{ access_token: string; expires_in: number; scope?: string }> {
   const res = await postForm(fetch, GOOGLE_TOKEN, {
     refresh_token: refreshToken, client_id: creds.clientId, client_secret: creds.clientSecret,
@@ -235,7 +243,7 @@ export async function refreshGoogleToken(creds: GoogleCreds, refreshToken: strin
   if (!res.ok) {
     const body = await res.text();
     const err = new Error(`Google token refresh failed: ${res.status} ${body}`);
-    if (body.includes("invalid_grant")) (err as Error & { revoked?: boolean }).revoked = true;
+    if (body.includes("invalid_grant")) Object.assign(err, { revoked: true, detail: refusal(body) });
     throw err;
   }
   return (await res.json()) as { access_token: string; expires_in: number; scope?: string };

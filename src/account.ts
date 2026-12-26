@@ -23,6 +23,8 @@ interface AccountDeps {
   baseUrl: string;
   fetch?: typeof fetch;
   session: (userId: string, o?: { seen?: boolean }) => UserSession;
+  /** The optional "What made you disconnect?" form shown once they have (disconnects.ts). */
+  whyDisconnect?: (userId: string) => string;
   /** The admin site's origin: where ending a "Log in as user" session returns to. */
   adminUrl?: string;
 }
@@ -152,11 +154,12 @@ ${COPY_JS}`));
     if (s.by) { res.status(403).type("html").send(page("Not while logged in as this user", "<p>Only the user can disconnect their account.</p>")); return; }
     const u = s.u;
     if (req.body?.confirm !== "yes") { res.redirect(303, "/account#disconnect"); return; }
-    await d.session(u.id).disconnect();
+    await d.session(u.id).disconnect("account_page");
     auth.close(req, res);
     res.type("html").send(page("Disconnected", `<p>Camberstack's access to your Google Ads account is revoked and the stored Google credentials are deleted.
 Your AI app can no longer use Camberstack until you connect again.</p>
-<p>Your change history is kept so you can see what was changed. To have it deleted, email <a href="mailto:adam@camberstack.io">adam@camberstack.io</a>.</p>`));
+<p>Your change history is kept so you can see what was changed. To have it deleted, email <a href="mailto:adam@camberstack.io">adam@camberstack.io</a>.</p>
+${d.whyDisconnect?.(u.id) ?? ""}`));
   });
 
   app.get("/account", (req, res) => {

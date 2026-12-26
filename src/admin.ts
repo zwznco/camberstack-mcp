@@ -20,6 +20,7 @@ import { SERVER_VERSION } from "./tools.js";
 import { AUDIENCES, DAILY_LIMIT, PRESETS, render as renderAnnouncement, type Announcements, type Preset, type SendState } from "./announce.js";
 import { CHOICES, LANGS, SURVEY_ID, choiceLabel, langOf } from "./survey.js";
 import { CANCEL_REASONS, type CancelReason } from "./cancel-survey.js";
+import { HOW_LABEL } from "./disconnects.js";
 import { AUTOMATIONS, PAY_CHOICES, PAY_SURVEY, type PayChoice } from "./pay-survey.js";
 import { REACH_BUCKETS, WINDOW_DAYS } from "./history.js";
 
@@ -707,6 +708,11 @@ ${card("Why they cancelled", table(["user", "reason", "note", "answered"], r.can
     esc(CANCEL_REASONS[c.reason as CancelReason] ?? c.reason), `<span class="note">${c.note ? esc(c.note) : `<span class="dim">—</span>`}</span>`, when(c.at)]), "No answers yet.", "stack")
     .replaceAll('<td><span class="note">', '<td class="wrap"><span class="note">'),
     "<small>one click from the cancel_feedback email · email replies go to your inbox</small>")}
+${card("Disconnected", table(["user", "how", "when", "now", "reason", "note"], r.disconnects.map((x) => [userLink(v, x.id, x.email),
+    esc(HOW_LABEL[x.how] ?? x.how) + (x.detail ? `<br><small class="dim">${esc(x.detail)}</small>` : ""), when(x.at), x.connected ? "connected again" : `<span class="dim">off</span>`,
+    x.reason ? esc(x.reason) : `<span class="dim">—</span>`, `<span class="note">${x.note ? esc(x.note) : `<span class="dim">—</span>`}</span>`]), "Nobody yet.", "stack")
+    .replaceAll('<td><span class="note">', '<td class="wrap"><span class="note">'),
+    "<small>logged since 2026-12-26 · reasons come from the account page · tokens Google refused get the access_lost email</small>")}
 <p class="dim">Usage comes from our own database; page visits are in Matomo (site 7).</p>`;
 }
 
