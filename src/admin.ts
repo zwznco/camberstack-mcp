@@ -455,7 +455,16 @@ function usersPage(v: View): string {
     users.map((u) => [userLink(v, u.id, u.email), planBadge(u.plan, u.paying),
       when(u.created_at), when(u.last_seen_at), num(u.calls), bad(u.errors), num(u.applied), usedOf(u.used_accounts, u.ads_accounts, u.ads_managers),
       `<span class="muted">${esc(u.client ?? "—")}</span>`]), "No users.", "users"),
-    `<small>${toggle}</small>`);
+    `<small>${toggle}</small>`) + disconnectedCard(v);
+}
+
+/** Connections to Google that ended, how, and the reason given (disconnects.ts). A paying one is also tagged on the Revenue tab. */
+function disconnectedCard(v: View): string {
+  return card("Disconnected", table(["user", "how", "when", "reason"], v.report.disconnects.map((x) => [userLink(v, x.id, x.email),
+    `${esc(HOW_LABEL[x.how] ?? x.how)}${x.connected ? ` <span class="chip okc">back</span>` : ""}${x.detail ? `<br><small class="dim">${esc(x.detail)}</small>` : ""}`, when(x.at),
+    `<span class="note">${[x.reason, x.note].filter(Boolean).map((t) => esc(t!)).join("<br>")}</span>`]), "Nobody yet.", "stack subs")
+    .replaceAll('<td><span class="note">', '<td class="wrap"><span class="note">'),
+    "<small>since Dec 26</small>");
 }
 
 /** Plans smallest first, for "on a smaller plan than the one they fit". */
@@ -696,12 +705,16 @@ function monthsPaid(rows: Report["months"]): string {
   }).join("")}</ul>`;
 }
 
+/** How long a free-month code can be redeemed (expires_at in scripts/gaql-reliability/outreach.mjs). */
+const TRIAL_CODE_DAYS = 30;
+
 function revenuePage(v: View): string {
   const r = v.report;
   // Complimentary plans (paid plan, no live subscription) are left out: this tab is revenue.
-  // Past due first, then the soonest renewal; one not read from Stripe yet (before the first sweep) last.
+  // Past due first, then disconnected (paying for something that can't work until they reconnect), then the soonest renewal; one not read from Stripe yet (before the first sweep) last.
   const pros = r.users.filter((u) => u.plan !== "free" && u.paying && !u.free_month)
-    .sort((a, b) => Number(Boolean(b.sub_past_due_at)) - Number(Boolean(a.sub_past_due_at)) || (a.sub_period_end ?? Infinity) - (b.sub_period_end ?? Infinity));
+    .sort((a, b) => Number(Boolean(b.sub_past_due_at)) - Number(Boolean(a.sub_past_due_at)) || a.connected - b.connected
+      || (a.sub_period_end ?? Infinity) - (b.sub_period_end ?? Infinity));
   const paying = r.paying, owed = sum(r.pastDueByPlan, (p) => p.n);
   return `<div class="stats">
 ${stat("Paying", num(paying))}
@@ -711,7 +724,7 @@ ${stat("Cancelled", bad(r.cancelled.n), `${num(r.cancelled.in_window)} ${lastW(v
 ${stat("Free month", num(r.freeMonth), "first invoice $0; not in Paying or MRR until it renews")}
 </div>
 ${card("Months paid", monthsPaid(r.months), "<small>renewals due so far</small>")}
-${card("Paying", table(["user", "plan", "paid for", "renews", "signed up", "last seen", ["calls", "r"]], pros.map((u) => [userLink(v, u.id, u.email), planBadge(u.plan, u.paying),
+${card("Paying", table(["user", "plan", "paid for", "renews", "signed up", "last seen", ["calls", "r"]], pros.map((u) => [userLink(v, u.id, u.email), planBadge(u.plan, u.paying) + (u.connected ? "" : ` <span class="chip badc">disconnected</span>`),
     u.paid_months ? plural(u.paid_months, "month") : `<span class="dim">—</span>`, u.sub_past_due_at ? pastDue(u.sub_past_due_at) : renews(u.sub_period_end, Boolean(u.sub_cancel_at_end)), when(u.created_at), when(u.last_seen_at), num(u.calls)]), "No paying users yet.", "stack subs"),
     "<small>renewal as of the last hourly Stripe check</small>")}
 ${card("By app", table(["app", ["users", "r"], [`new · ${lastW(v.days)}`, "r"], ["used own data", "r"], ["applied", "r"], ["paying", "r"]],
@@ -723,18 +736,14 @@ ${card("Trials", table(["user", "trial", "sent", "result", ["used since", "r"], 
       : t.past_due ? `${planBadge(t.plan, true)} <span class="bad">past due</span>`
       : t.paying ? `${planBadge(t.plan, true)} paid · ${t.cancelling ? `<span class="bad">cancelling</span> · ends ${date(t.period_end ?? 0).slice(0, 10)}` : `renews ${date(t.period_end ?? 0).slice(0, 10)}`}`
       : t.paid_at ? `<span class="bad">paid ${date(t.paid_at).slice(0, 10)}, ended</span>`
+      : t.sent_at < now() - TRIAL_CODE_DAYS * 86400 ? `<span class="dim">expired, not used</span>`
       : t.clicks ? `not redeemed · ${plural(t.clicks, "plan view")}` : `<span class="dim">not redeemed</span>`,
-    `${plural(t.days, "day")} · ${num(t.calls)} calls`, when(t.last_seen_at)]), "No trial notes sent yet."),
+    `${plural(t.days, "day")} · ${num(t.calls)} calls`, when(t.last_seen_at)]), "No trial notes sent yet.", "stack subs"),
     "<small>free-month codes sent by hand (run.sh outreach); the test is whether month 2 renews</small>")}
 ${card("Why they cancelled", table(["user", "reason", "note", "answered"], r.cancelReasons.map((c) => [userLink(v, c.id, c.email),
     esc(CANCEL_REASONS[c.reason as CancelReason] ?? c.reason), `<span class="note">${c.note ? esc(c.note) : `<span class="dim">—</span>`}</span>`, when(c.at)]), "No answers yet.", "stack")
     .replaceAll('<td><span class="note">', '<td class="wrap"><span class="note">'),
     "<small>one click from the cancel_feedback email · email replies go to your inbox</small>")}
-${card("Disconnected", table(["user", "how", "when", "reason"], r.disconnects.map((x) => [userLink(v, x.id, x.email),
-    `${esc(HOW_LABEL[x.how] ?? x.how)}${x.connected ? ` <span class="chip okc">back</span>` : ""}${x.detail ? `<br><small class="dim">${esc(x.detail)}</small>` : ""}`, when(x.at),
-    `<span class="note">${[x.reason, x.note].filter(Boolean).map((t) => esc(t!)).join("<br>")}</span>`]), "Nobody yet.", "stack subs")
-    .replaceAll('<td><span class="note">', '<td class="wrap"><span class="note">'),
-    "<small>since Dec 26</small>")}
 <p class="dim">Usage comes from our own database; page visits are in Matomo (site 7).</p>`;
 }
 
