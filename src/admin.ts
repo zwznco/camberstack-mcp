@@ -293,7 +293,10 @@ td{padding:7px 14px;border-bottom:1px solid var(--line);white-space:nowrap;verti
 .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--dim)}.dot.ok{background:var(--ok)}.dot.bad{background:var(--bad)}
 .chart{display:flex;align-items:flex-end;gap:2px;height:120px;padding:14px 14px 0}.chart.dense{gap:1px}
 .chart div{flex:1;position:relative;overflow:hidden;background:var(--bar);opacity:.85;min-height:2px;border-radius:2px 2px 0 0}.chart div:hover{opacity:1}
-.chart div.zero{background:var(--line)}.chart i{position:absolute;left:0;right:0;bottom:0;background:var(--bad)}
+.chart div.zero{background:var(--line)}.months{list-style:none;margin:0;padding:0}.months li{display:grid;grid-template-columns:1fr auto;gap:6px 12px;align-items:baseline;padding:10px 14px;border-bottom:1px solid var(--line)}
+.months li:last-child{border-bottom:0}.months b{font-weight:500}.months small{grid-column:1/-1;color:var(--muted);font-size:12px}
+.mbar{grid-column:1/-1;display:flex;gap:2px;height:8px}.mbar i{background:var(--bar);border-radius:2px;min-width:3px}.mbar .pastdue{background:var(--bad)}.mbar .ended{background:var(--dim)}
+.chart i{position:absolute;left:0;right:0;bottom:0;background:var(--bad)}
 .axis{display:flex;justify-content:space-between;gap:8px;padding:6px 14px 10px;color:var(--dim);font:11px ui-monospace,Menlo,monospace}.axis b{font-weight:400}
 .err{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-width:90ch}.err .chip{vertical-align:1px}
 dl{display:grid;grid-template-columns:max-content 1fr;gap:8px 20px;margin:0;padding:14px}dt{color:var(--muted)}dd{margin:0;min-width:0;overflow-wrap:anywhere}
@@ -310,6 +313,7 @@ table.users td:nth-child(4){margin-left:auto;color:var(--dim);font-size:12px}
 table.stack thead{display:none}table.stack tr{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;padding:10px 14px;border-bottom:1px solid var(--line)}
 table.stack tr:last-child{border-bottom:0}table.stack td{padding:0;border:0;font-size:12px;color:var(--muted)}table.stack td.wrap{flex-basis:100%;min-width:0;color:var(--fg);font-size:13px}
 table.stack .err{max-width:none}
+table.subs td:first-child{flex-basis:100%;font-size:13px}table.subs td:nth-child(n+5),table.subs td:has(.note:empty){display:none}
 }
 </style></head><body><div class="app">
 <aside><div class="brand">camberstack<span>/admin</span></div><nav>${nav.map(([p, l, c]) =>
@@ -675,6 +679,23 @@ ${card("Changes applied per day", bars(applied, (b) => b.changes, (b) => `${plur
     `<small title="Real accounts only (demo left out), counted as the change cap counts them">${w}</small>`)}`;
 }
 
+/**
+ * Months paid: a bar per month count, split by where those customers are now, sized against the biggest. "Renewed" is of those
+ * whose next payment has come due: paid it, against past due or ended at this count. Anyone still inside their latest month
+ * isn't counted either way. A list rather than a table, so a phone shows all of it.
+ */
+function monthsPaid(rows: Report["months"]): string {
+  if (!rows.length) return `<p class="empty">Nobody has paid yet.</p>`;
+  const all = (m: Report["months"][number]) => m.paying + m.past_due + m.ended, max = Math.max(...rows.map(all));
+  return `<ul class="months">${rows.map((m) => {
+    const on = sum(rows.filter((x) => x.months > m.months), all), due = on + m.past_due + m.ended;
+    const parts = ([["paying", m.paying], ["past due", m.past_due], ["ended", m.ended]] as const).filter(([, n]) => n);
+    return `<li><b>${plural(m.months, "month")}</b><span class="dim">${due ? `${on} of ${due} renewed` : "none due yet"}</span>
+<div class="mbar">${parts.map(([k, n]) => `<i class="${k.replace(" ", "")}" style="width:${((100 * n) / max).toFixed(1)}%"></i>`).join("")}</div>
+<small>${parts.map(([k, n]) => `${n} ${k}`).join(" · ")}</small></li>`;
+  }).join("")}</ul>`;
+}
+
 function revenuePage(v: View): string {
   const r = v.report;
   // Complimentary plans (paid plan, no live subscription) are left out: this tab is revenue.
@@ -689,8 +710,9 @@ ${stat("Past due", bad(owed), owed ? `$${monthly(r.pastDueByPlan)}/month not col
 ${stat("Cancelled", bad(r.cancelled.n), `${num(r.cancelled.in_window)} ${lastW(v.days)}`)}
 ${stat("Free month", num(r.freeMonth), "first invoice $0; not in Paying or MRR until it renews")}
 </div>
-${card("Paying", table(["user", "plan", "renews", "signed up", "last seen", ["calls", "r"]], pros.map((u) => [userLink(v, u.id, u.email), planBadge(u.plan, u.paying),
-    u.sub_past_due_at ? pastDue(u.sub_past_due_at) : renews(u.sub_period_end, Boolean(u.sub_cancel_at_end)), when(u.created_at), when(u.last_seen_at), num(u.calls)]), "No paying users yet."),
+${card("Months paid", monthsPaid(r.months), "<small>renewals due so far</small>")}
+${card("Paying", table(["user", "plan", "paid for", "renews", "signed up", "last seen", ["calls", "r"]], pros.map((u) => [userLink(v, u.id, u.email), planBadge(u.plan, u.paying),
+    u.paid_months ? plural(u.paid_months, "month") : `<span class="dim">—</span>`, u.sub_past_due_at ? pastDue(u.sub_past_due_at) : renews(u.sub_period_end, Boolean(u.sub_cancel_at_end)), when(u.created_at), when(u.last_seen_at), num(u.calls)]), "No paying users yet.", "stack subs"),
     "<small>renewal as of the last hourly Stripe check</small>")}
 ${card("By app", table(["app", ["users", "r"], [`new · ${lastW(v.days)}`, "r"], ["used own data", "r"], ["applied", "r"], ["paying", "r"]],
     r.sources.map((s) => [esc(s.app ?? "unknown"), num(s.connected), num(s.in_window), num(s.used_real), num(s.applied), num(s.paying)])),
@@ -708,11 +730,11 @@ ${card("Why they cancelled", table(["user", "reason", "note", "answered"], r.can
     esc(CANCEL_REASONS[c.reason as CancelReason] ?? c.reason), `<span class="note">${c.note ? esc(c.note) : `<span class="dim">—</span>`}</span>`, when(c.at)]), "No answers yet.", "stack")
     .replaceAll('<td><span class="note">', '<td class="wrap"><span class="note">'),
     "<small>one click from the cancel_feedback email · email replies go to your inbox</small>")}
-${card("Disconnected", table(["user", "how", "when", "now", "reason", "note"], r.disconnects.map((x) => [userLink(v, x.id, x.email),
-    esc(HOW_LABEL[x.how] ?? x.how) + (x.detail ? `<br><small class="dim">${esc(x.detail)}</small>` : ""), when(x.at), x.connected ? "connected again" : `<span class="dim">off</span>`,
-    x.reason ? esc(x.reason) : `<span class="dim">—</span>`, `<span class="note">${x.note ? esc(x.note) : `<span class="dim">—</span>`}</span>`]), "Nobody yet.", "stack")
+${card("Disconnected", table(["user", "how", "when", "reason"], r.disconnects.map((x) => [userLink(v, x.id, x.email),
+    `${esc(HOW_LABEL[x.how] ?? x.how)}${x.connected ? ` <span class="chip okc">back</span>` : ""}${x.detail ? `<br><small class="dim">${esc(x.detail)}</small>` : ""}`, when(x.at),
+    `<span class="note">${[x.reason, x.note].filter(Boolean).map((t) => esc(t!)).join("<br>")}</span>`]), "Nobody yet.", "stack subs")
     .replaceAll('<td><span class="note">', '<td class="wrap"><span class="note">'),
-    "<small>logged since 2026-12-26 · reasons come from the account page · tokens Google refused get the access_lost email</small>")}
+    "<small>since Dec 26</small>")}
 <p class="dim">Usage comes from our own database; page visits are in Matomo (site 7).</p>`;
 }
 

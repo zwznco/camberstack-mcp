@@ -220,6 +220,13 @@ export function buildReport(db: DB, o: ReportOptions) {
     freeMonth: n(`SELECT count(*) n FROM {U} u WHERE ${FREE_MONTH}`),
     /** Renewals Stripe is still retrying, by plan (left out of paying and MRR). */
     pastDueByPlan: q<{ plan: string; n: number }>(`SELECT u.plan, count(*) n FROM {U} u WHERE ${PAST_DUE} GROUP BY 1 ORDER BY 1`),
+    /**
+     * Everyone who has paid, by how many months they've paid for (users.paid_months), and where they are now. A free first month
+     * is month 0 and left out, as is a new subscriber until the next hourly Stripe check.
+     */
+    months: q<{ months: number; paying: number; past_due: number; ended: number }>(
+      `SELECT u.paid_months months, sum(${PAID}) paying, sum(${PAST_DUE}) past_due, sum(NOT (${PAYING})) ended
+       FROM {U} u WHERE u.paid_months > 0 GROUP BY 1 ORDER BY 1`),
     /** Subscriptions that ended (billing.ts sets paid_ended_at when Stripe drops a plan to Free) and aren't paying again. */
     cancelled: q<{ n: number; in_window: number }>(
       `SELECT count(*) n, coalesce(sum(u.paid_ended_at >= ?), 0) in_window FROM {U} u WHERE u.paid_ended_at IS NOT NULL AND NOT (${PAYING})`, since)[0]!,
@@ -245,7 +252,7 @@ export function buildReport(db: DB, o: ReportOptions) {
     users: q<{ id: string; email: string; plan: string; created_at: number; last_seen_at: number | null; connected: number;
                google_scopes: string | null; paying: number; calls: number; errors: number; plan_reset_at: number | null; client: string | null;
                used_accounts: number; ads_accounts: number | null; ads_managers: number | null;
-               sub_period_end: number | null; sub_cancel_at_end: number | null; free_month: number; sub_past_due_at: number | null }>(
+               sub_period_end: number | null; sub_cancel_at_end: number | null; free_month: number; sub_past_due_at: number | null; paid_months: number | null }>(
       `SELECT u.id, u.email, u.plan, u.created_at, u.last_seen_at, u.enc_refresh IS NOT NULL connected, u.google_scopes,
          ${PAYING} paying,
          (SELECT count(*) FROM tool_calls c WHERE c.user_id = u.id) calls,
@@ -254,7 +261,7 @@ export function buildReport(db: DB, o: ReportOptions) {
          -- Used as the plan counts it (session.ts usage): an account a call was stopped on, like a switch notice, isn't used.
          (SELECT count(DISTINCT customer_id) FROM tool_calls c WHERE c.user_id = u.id AND c.ok = 1 AND c.customer_id IS NOT NULL
             AND ${ON_ADS}) used_accounts, u.ads_accounts, u.ads_managers, u.sub_period_end, u.sub_cancel_at_end,
-         ${FREE_MONTH} free_month, u.sub_past_due_at,
+         ${FREE_MONTH} free_month, u.sub_past_due_at, u.paid_months,
          (SELECT ${client} FROM tool_calls c LEFT JOIN clients cl ON cl.client_id = c.client_id
             WHERE c.user_id = u.id ORDER BY c.at DESC LIMIT 1) client
        FROM {U} u ORDER BY coalesce(u.last_seen_at, u.created_at) DESC LIMIT 200`)

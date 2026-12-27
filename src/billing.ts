@@ -162,6 +162,24 @@ export class Billing {
     } catch { /* an alert must not break the sweep */ }
   }
 
+  /**
+   * users.paid_months: how many months this customer has paid for, from Stripe's invoices, so it covers subscriptions older than
+   * our own events and skips a free first month ($0). A plan switch's proration isn't a month. Read once per period: again only
+   * when the period moves, or while an invoice is still draft or open (Stripe renews about an hour before it charges).
+   */
+  private async countMonths(userId: string, customer: string | null, sub: any): Promise<void> {
+    if (!customer) return;
+    const end = this.period(sub).end;
+    const was = this.d.db.prepare("SELECT paid_months n, paid_months_for f FROM users WHERE id = ?").get(userId) as { n: number | null; f: number | null };
+    if (sub?.status === "active" && was.n !== null && end && was.f === end) return;
+    try {
+      const inv: any[] = (await this.stripe(`invoices?customer=${encodeURIComponent(customer)}&limit=100`)).data ?? [];
+      const months = inv.filter((i) => i.status === "paid" && i.amount_paid > 0 && ["subscription_create", "subscription_cycle"].includes(i.billing_reason)).length;
+      const waiting = inv.some((i) => i.status === "draft" || i.status === "open");
+      this.d.db.prepare("UPDATE users SET paid_months = ?, paid_months_for = ? WHERE id = ?").run(months, waiting ? 0 : end ?? 0, userId);
+    } catch (e) { console.error(`billing sweep: months of ${userId}: ${(e as Error).message}`); }
+  }
+
   /** Did a subscription that ended end for want of payment? Someone who cancelled, past due or not, already knows. */
   private lapsed(userId: string, sub: any): boolean {
     const reason = sub?.cancellation_details?.reason;
@@ -241,8 +259,8 @@ export class Billing {
     if (!this.enabled) return;
     // One bad answer from Stripe must not stop the rest: each step and each user fails on its own.
     try { await this.settleCompleted(); } catch (e) { console.error(`billing sweep: settle: ${(e as Error).message}`); }
-    const paying = this.d.db.prepare(`SELECT id, plan, stripe_sub FROM users WHERE ${payingSql()}`).all() as
-      { id: string; plan: Plan; stripe_sub: string }[];
+    const paying = this.d.db.prepare(`SELECT id, plan, stripe_sub, stripe_customer FROM users WHERE ${payingSql()}`).all() as
+      { id: string; plan: Plan; stripe_sub: string; stripe_customer: string | null }[];
     for (const p of paying) {
       let sub: any;
       try {
@@ -264,7 +282,12 @@ export class Billing {
       if (plan !== p.plan) this.d.db.prepare(`UPDATE users SET plan = ?${plan === "free" ? ", paid_ended_at = ?, sub_past_due_at = NULL" : ""} WHERE id = ?`)
         .run(...(plan === "free" ? [plan, now(), p.id] : [plan, p.id]));
       if (plan !== "free") { this.savePeriod(p.id, sub); this.convertTrial(p.id, plan, p.stripe_sub, sub); await this.trackPastDue(p.id, plan, sub); }
+      await this.countMonths(p.id, p.stripe_customer, sub);
     }
+    // Subscriptions that had ended before months were counted: once each.
+    const ended = this.d.db.prepare("SELECT id, stripe_customer FROM users WHERE plan = 'free' AND paid_ended_at IS NOT NULL AND paid_months IS NULL")
+      .all() as { id: string; stripe_customer: string | null }[];
+    for (const e of ended) await this.countMonths(e.id, e.stripe_customer, null);
   }
 
   private portal?: string;

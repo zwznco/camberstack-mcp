@@ -12,7 +12,7 @@ const PRO = "price_pro", AGENCY = "price_agency";
 /** A fake Stripe: checkout sessions and subscriptions, each subscription on one price. */
 function fakeStripe() {
   const subs = new Map<string, { status: string; price: string; end?: number; cancel?: boolean; onItem?: boolean; invoice?: string; reason?: string }>();
-  const invoices = new Map<string, any>();
+  const invoices = new Map<string, any>(), byCustomer = new Map<string, any[]>(), lists: string[] = [];
   const sessions = new Map<string, any>();
   const created: Record<string, string>[] = [];
   const f = (async (u: string, init?: RequestInit) => {
@@ -30,12 +30,13 @@ function fakeStripe() {
       return s ? json({ status: s.status, latest_invoice: s.invoice, cancellation_details: { reason: s.reason ?? null }, cancel_at_period_end: Boolean(s.cancel), ...(s.onItem ? {} : { current_period_end: s.end }),
         items: { data: [{ price: { id: s.price }, ...(s.onItem ? { current_period_end: s.end } : {}) }] } }) : json({ error: { message: "No such subscription" } }, 404);
     }
+    if (path === "invoices") { lists.push(url.searchParams.get("customer")!); return json({ data: byCustomer.get(url.searchParams.get("customer")!) ?? [] }); }
     if (path.startsWith("invoices/")) return json(invoices.get(path.split("/")[1]!) ?? { error: { message: "down" } }, invoices.has(path.split("/")[1]!) ? 200 : 500);
     if (path === "billing_portal/configurations") return json({ data: [{ id: "bpc_1", is_default: true }] });
     if (path === "billing_portal/sessions") return json({ url: "https://billing.stripe.test/portal" });
     return json({ error: { message: `unexpected ${path}` } }, 400);
   }) as typeof fetch;
-  return { f, subs, invoices, sessions, created };
+  return { f, subs, invoices, byCustomer, lists, sessions, created };
 }
 
 describe("Agency plan billing", () => {
@@ -139,6 +140,37 @@ describe("Agency plan billing", () => {
     const t = new URL(billing.plansLink("f")).searchParams.get("t");
     expect(billing.verify("plans", t)).toBe("f");
     expect(billing.verify("upgrade", t)).toBeNull();
+  });
+
+  it("counts months paid from Stripe's invoices, once per period, and once for a subscription that had already ended", async () => {
+    const months = (id: string) => (db.prepare("SELECT paid_months n FROM users WHERE id = ?").get(id) as { n: number | null }).n;
+    const reads = () => stripe.lists.filter((c) => c === "cus_mo").length;
+    const inv = (billing_reason: string, status = "paid", amount_paid = 700) => ({ billing_reason, status, amount_paid });
+    user("mo", "pro", "sub_mo");
+    stripe.subs.set("sub_mo", { status: "active", price: PRO, end: 1_800_000_000 });
+    // A free first month and a plan switch's proration aren't months paid.
+    const paid = [inv("subscription_create", "paid", 0), inv("subscription_cycle"), inv("subscription_update")];
+    stripe.byCustomer.set("cus_mo", paid);
+    await billing.sweep(); await billing.sweep();
+    expect([months("mo"), reads()]).toEqual([1, 1]);
+    // Renewed, its invoice still a draft: read again until it settles.
+    stripe.subs.set("sub_mo", { status: "active", price: PRO, end: 1_802_592_000 });
+    stripe.byCustomer.set("cus_mo", [...paid, inv("subscription_cycle", "draft", 0)]);
+    await billing.sweep();
+    expect(months("mo")).toBe(1);
+    stripe.byCustomer.set("cus_mo", [...paid, inv("subscription_cycle")]);
+    await billing.sweep(); await billing.sweep();
+    expect([months("mo"), reads()]).toEqual([2, 3]);
+    // The next renewal fails and the plan ends: that month was never paid.
+    stripe.subs.set("sub_mo", { status: "canceled", price: PRO });
+    stripe.byCustomer.set("cus_mo", [...paid, inv("subscription_cycle"), inv("subscription_cycle", "void", 0)]);
+    await billing.sweep();
+    expect([plan("mo"), months("mo")]).toEqual(["free", 2]);
+    user("old", "free", "sub_old");
+    db.prepare("UPDATE users SET paid_ended_at = ? WHERE id = 'old'").run(now());
+    stripe.byCustomer.set("cus_old", [inv("subscription_create")]);
+    await billing.sweep(); await billing.sweep();
+    expect([months("old"), stripe.lists.filter((c) => c === "cus_old").length]).toEqual([1, 1]);
   });
 
   it("a failed renewal keeps the plan, is told once per failure, and clears when Stripe collects or the plan ends", async () => {

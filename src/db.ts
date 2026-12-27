@@ -325,6 +325,9 @@ export function openDb(dataDir: string): DB {
   // When the renewal invoice Stripe is still retrying was made (billing.ts sweep, 2026-12-26). They keep the plan meanwhile, but
   // revenue counts leave them out (report.ts). NULL = nothing owed; cleared when a retry works or the plan ends.
   if (!cols.has("sub_past_due_at")) db.exec("ALTER TABLE users ADD COLUMN sub_past_due_at INTEGER");
+  // Months they've paid for, over every subscription: Stripe's paid renewal invoices (billing.ts countMonths, 2026-12-27), and the
+  // period end that count was read for (0 = an invoice was still open, so read it again). NULL = not counted yet.
+  for (const c of ["paid_months", "paid_months_for"]) if (!cols.has(c)) db.exec(`ALTER TABLE users ADD COLUMN ${c} INTEGER`);
   // Where their first connection came from, from a ?ref= link (adconversions.ts REF_COOKIE, 2026-11-24). NULL = no ref.
   if (!cols.has("signup_ref")) db.exec("ALTER TABLE users ADD COLUMN signup_ref TEXT");
   // What their Google login can reach, as of its last fresh account list (session.ts accounts(), 2026-10-22): ad accounts

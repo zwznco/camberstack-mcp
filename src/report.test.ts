@@ -39,6 +39,17 @@ describe("buildReport", () => {
     expect(r.retention.reduce((a, c) => a + c.paid, 0)).toBe(3);
   });
 
+  it("groups everyone who has paid by months paid, and where they are now", () => {
+    const db = seed(), t = now();
+    const u = db.prepare("INSERT INTO users (id, google_sub, email, plan, stripe_sub, created_at, paid_months, sub_past_due_at, trial_end) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)");
+    const add = (id: string, plan: string, months: number | null, due: number | null = null, trial: number | null = null) =>
+      u.run(id, `g-${id}`, `${id}@x.com`, plan, `sub_${id}`, t, months, due, trial);
+    add("a", "plus", 1); add("b", "plus", 1, t); add("c", "free", 1); add("d", "pro", 3);
+    add("trial", "plus", 0, null, t + 86400); add("fresh", "plus", null);
+    expect(buildReport(db, { days: 7, exclude: [] }).months).toEqual([
+      { months: 1, paying: 1, past_due: 1, ended: 1 }, { months: 3, paying: 1, past_due: 0, ended: 0 }]);
+  });
+
   it("counts own-data calls by service, Tag Manager included, and Tag Manager connections by its scope", () => {
     const db = seed(), t = now(), D = 86400;
     db.prepare("UPDATE users SET enc_refresh = 'x', google_scopes = ? WHERE id = 'paid'")

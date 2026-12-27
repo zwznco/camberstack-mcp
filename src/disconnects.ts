@@ -20,7 +20,7 @@ import { esc } from "./pages.js";
 
 export type DisconnectHow = "account_page" | "tool" | "revoked" | "idle";
 export const HOW_LABEL: Record<DisconnectHow, string> = {
-  account_page: "account page", tool: "disconnect tool", revoked: "Google refused the token", idle: "six months idle",
+  account_page: "account page", tool: "in chat", revoked: "Google revoked", idle: "idle 6 months",
 };
 
 /** Clear the user's Google token and log how it ended. Nothing is logged if there was no token to clear. */
