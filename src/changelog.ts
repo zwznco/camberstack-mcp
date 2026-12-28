@@ -6,6 +6,7 @@
 export interface Release { version: string; date: string; summary: string; items?: string[] }
 
 export const CHANGELOG: Release[] = [
+  { version: "0.61.3", date: "2026-12-28", summary: "Working as a team? The plans page and your account page now say how to ask about sharing one plan: email us. Outside ChatGPT, your AI can tell you too when you ask about your plan. Today each person still needs their own plan." },
   { version: "0.61.2", date: "2026-12-22", summary: "Asking where your ads showed by country is more reliable. When your AI asked Google Ads for countries under the wrong name, our error sent it to a report that couldn't answer either; it now names the one that does." },
   { version: "0.61.1", date: "2026-12-21", summary: "Listing your Tag Manager containers now also names the demo container (sample data), so your AI can use it when you ask about the demo instead of saying it doesn't exist." },
   { version: "0.61.0", date: "2026-12-21", summary: "Camberstack has another address, for apps that list it under Tag Manager: https://camberstack.io/tag-manager/mcp. It's the same connection with every tool, and your AI starts from your Tag Manager containers instead of Google Ads. Nothing changes if you connected through https://camberstack.io/mcp." },

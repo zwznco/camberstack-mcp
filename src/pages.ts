@@ -24,8 +24,11 @@ const serviceCost = (name: string, extra = "") => `${name} is included on every 
   + (capOn() ? ` On Free, its applied changes count toward the ${freeChanges()}, together with every other service's; reading never counts.${plusLine()}` : "");
 
 const CONTACT = "adam@camberstack.io";
-/** On the Pro and Agency cards. Sharing isn't built, so it invites a question and promises nothing (projects/camberstack/README.md, Team seats). */
-const TEAM_LINE = `<p class="muted small">Working as a team? <a href="mailto:${CONTACT}?subject=Sharing%20one%20plan">Email us</a> about sharing one plan.</p>`;
+/**
+ * On the homepage's Pro and Agency cards, /plans (all a ChatGPT user sees of plans) and the account page's plan card. Sharing isn't built, so it
+ * invites a question and promises nothing (projects/camberstack/README.md, Team seats). The billing tool says the same (session.ts TEAM_NOTE).
+ */
+export const TEAM_LINE = `<p class="muted small">Working as a team? <a href="mailto:${CONTACT}?subject=Sharing%20one%20plan">Email us</a> about sharing one plan.</p>`;
 /**
  * The daily Google Ads request limits (plans.ts setDailyAds), stated once in the docs, the troubleshooting entry and /plans.
  * Set where almost nobody reaches them, so they stay out of the pitch. "" when neither is set. Leading space.
@@ -1855,6 +1858,7 @@ ${!capOn() ? "" : `<h2>Plus · ${PLUS_PRICE_LABEL}</h2>
 <p>${all} <strong>up to ${AGENCY75_ACCOUNTS} Google Ads accounts</strong>. Cancel any time.</p>` : ""}
 <h2>On every plan</h2>
 <p>Nothing changes until you approve the proposal, and change history always works. Plans count Google Ads accounts used in the last ${ACCOUNT_WINDOW_DAYS} days; manager (MCC) accounts and the demo account never count.${dailyLimitsLine()}</p>
+${TEAM_LINE}
 <p class="muted">Your current plan is on your account page at camberstack.io/account.</p>
 </div>`,
   });

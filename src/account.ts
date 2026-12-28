@@ -10,7 +10,7 @@ import { randomToken, sha256 } from "./crypto.js";
 import type { GoogleCreds } from "./google.js";
 import type { UserSession } from "./session.js";
 import { SignIn } from "./signin.js";
-import { appPage, cmd, COPY_JS, esc, infoPage } from "./pages.js";
+import { appPage, cmd, COPY_JS, esc, infoPage, TEAM_LINE } from "./pages.js";
 import { DEMO_CID } from "./demo.js";
 import { GA_TARGET } from "./ga4-changes.js";
 import { SC_TARGET } from "./search-console-changes.js";
@@ -211,7 +211,8 @@ ${d.whyDisconnect?.(u.id) ?? ""}`));
 ${!by && "manage_billing" in plan && plan.manage_billing ? `<a class="btn" href="${esc(plan.manage_billing)}">Manage billing</a>` : ""}
 ${!by && "pro_upgrade_url" in plan && plan.pro_upgrade_url ? `<a class="btn" href="${esc(plan.pro_upgrade_url)}">Switch to Pro · ${PRO_PRICE_LABEL}</a>` : ""}
 ${!by && "agency_upgrade_url" in plan && plan.agency_upgrade_url ? `<a class="btn" href="${esc(plan.agency_upgrade_url)}">Switch to Agency · ${AGENCY_PRICE_LABEL}</a>` : ""}
-${!by && "agency75_upgrade_url" in plan && plan.agency75_upgrade_url ? `<a class="btn" href="${esc(plan.agency75_upgrade_url)}">Switch to Agency 75 · ${AGENCY75_PRICE_LABEL}</a>` : ""}</div>`
+${!by && "agency75_upgrade_url" in plan && plan.agency75_upgrade_url ? `<a class="btn" href="${esc(plan.agency75_upgrade_url)}">Switch to Agency 75 · ${AGENCY75_PRICE_LABEL}</a>` : ""}
+${TEAM_LINE}</div>`
       : (() => {
         const used = plan.accounts_in_use;
         return `<div class="card"><p class="label">Plan</p><p class="big">Free</p>
@@ -223,7 +224,8 @@ ${"plus_upgrade_url" in plan && plan.plus_upgrade_url ? `Plus has unlimited chan
 ${!by && "plus_upgrade_url" in plan && plan.plus_upgrade_url ? `<a class="btn" href="${esc(plan.plus_upgrade_url)}">Plus · ${PLUS_PRICE_LABEL}</a>` : ""}
 ${!by && "upgrade_url" in plan && plan.upgrade_url ? `<a class="btn" href="${esc(plan.upgrade_url)}">Upgrade to Pro · ${PRO_PRICE_LABEL}</a>` : ""}
 ${!by && "agency_upgrade_url" in plan && plan.agency_upgrade_url ? `<a class="btn" href="${esc(plan.agency_upgrade_url)}">Agency · ${AGENCY_PRICE_LABEL}</a>` : ""}
-${!by && "agency75_upgrade_url" in plan && plan.agency75_upgrade_url ? `<a class="btn" href="${esc(plan.agency75_upgrade_url)}">Agency 75 · ${AGENCY75_PRICE_LABEL}</a>` : ""}</div>`;
+${!by && "agency75_upgrade_url" in plan && plan.agency75_upgrade_url ? `<a class="btn" href="${esc(plan.agency75_upgrade_url)}">Agency 75 · ${AGENCY75_PRICE_LABEL}</a>` : ""}
+${TEAM_LINE}</div>`;
       })();
 
     const connCard = `<div class="card"><p class="label">Connection</p>

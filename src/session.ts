@@ -293,6 +293,8 @@ export const hasLimit = (query: string) => LIMIT_TAIL.test(query.replace(/[\s;]+
 /** The query without its trailing LIMIT, PARAMETERS kept: undoes capLimit's addition. */
 export const dropLimit = (query: string) => query.replace(/\s*\blimit\s+\d+(?=(\s+parameters\b[\s\S]*)?$)/i, "");
 
+/** billing, outside ChatGPT (there the plans page says it): the pages' TEAM_LINE as a fact. Sharing isn't built, so it promises nothing. */
+const TEAM_NOTE = "Each person needs their own plan today. A team that wants to share one can email adam@camberstack.io.";
 /** Tools that take an account but never pass the plan gate (checkAccount): nothing may stand between a user and undoing a change. */
 const UNGATED = ["change_history", "undo_changes", "billing"];
 
@@ -894,7 +896,7 @@ export class UserSession {
     const account_page = `${this.deps.baseUrl}/account`;
     const usage = this.planUsage();
     return this.isPro
-      ? { plan: this.planName, account_page, ...usage, ...this.dailyAdsUsage(),
+      ? { plan: this.planName, account_page, ...usage, ...this.dailyAdsUsage(), teams: TEAM_NOTE,
           // Paid is plan = 'plus', 'pro' or 'agency' with a Stripe customer. Otherwise it's complimentary (PRO_EMAILS, or
           // grandfathered Plus with no subscription): nothing to manage or cancel.
           ...(isPaid(this.user.plan) && this.user.stripe_customer
@@ -905,7 +907,7 @@ export class UserSession {
           ...(this.planName === "agency" ? agency75 : {}),
           ...(this.planName === "plus" && upgrade ? { pro: `${changeCap() ? "unlimited applied changes, on " : ""}up to ${accountsLabel(this.deps.proAccounts)}, ${PRO_PRICE_LABEL}, cancel any time`, pro_upgrade_url: upgrade } : {}) }
       : { plan: "free", account_page, ...usage, ...this.dailyAdsUsage(), ...this.changeUsage(),
-          included: this.freeIncluded(),
+          included: this.freeIncluded(), teams: TEAM_NOTE,
           ...(plusUrl ? { plus: `unlimited applied changes and ${TREND_REPORT}, on 1 Google Ads account, ${PLUS_PRICE_LABEL}, cancel any time`, plus_upgrade_url: plusUrl } : {}),
           pro: `${changeCap() ? "unlimited applied changes and the trend report, on " : "the trend report, on "}up to ${accountsLabel(this.deps.proAccounts)}, ${PRO_PRICE_LABEL}, cancel any time`,
           upgrade_url: upgrade, ...agency, ...agency75,

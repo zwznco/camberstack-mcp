@@ -1145,6 +1145,8 @@ describe("OAuth + MCP end to end", () => {
     const plansHtml = await (await fetch(`${base}/plans`)).text();
     expect(plansHtml).toContain("<h2>Pro · $15/month</h2>");
     expect(plansHtml).not.toMatch(/upgrade=|\/checkout|Upgrade to/i);
+    expect(plansHtml).toContain("about sharing one plan");
+    expect(gptPlan.json).not.toHaveProperty("teams");  // on ChatGPT only the page says it
     const list = await fetch(`${base}/mcp`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method: "tools/list" }),
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" } });
     const billingTool = (await list.json()).result.tools.find((t: { name: string }) => t.name === "billing");
@@ -1160,6 +1162,7 @@ describe("OAuth + MCP end to end", () => {
     const plan = await call(token, "billing", {});
     expect(plan.json).toMatchObject({ plan: "free", accounts_in_use: ["1112223333", "2223334444"], accounts_included: 1, window_days: 30 });
     expect(plan.json.upgrade_url).toContain("/upgrade?t=");
+    expect(plan.json.teams).toContain("adam@camberstack.io");
 
     // A tampered link is refused; the real one goes to Stripe Checkout as a subscription for this user.
     expect((await fetch(link.replace(/.(?=&src=)/, (c) => (c === "A" ? "B" : "A")), { redirect: "manual" })).status).toBe(400);
@@ -1189,6 +1192,7 @@ describe("OAuth + MCP end to end", () => {
 
     const pro = await call(token, "billing", {});
     expect(pro.json.plan).toBe("pro");
+    expect(pro.json.teams).toContain("adam@camberstack.io");
     const portal = await fetch(pro.json.manage_billing, { redirect: "manual" });
     expect(portal.headers.get("location")).toContain("billing.stripe.com");
     expect(stripe.portalReturn).toBe(`${base}/account`);
@@ -2732,6 +2736,18 @@ describe("OAuth + MCP end to end", () => {
     expect(plusHop.headers.get("location")).toBe("/account?upgrade=plus");
     expect((await fetch(`${base}/account`, { headers: { cookie }, redirect: "manual" })).status).toBe(200);
     const html = await (await fetch(`${base}/account`, { headers: { cookie } })).text();
+    expect(html).toContain("about sharing one plan");
+    {
+      // The paid card says it too.
+      const was = db.prepare("SELECT id, plan FROM users WHERE email = 'owner@example.com'").get() as { id: string; plan: string };
+      for (const p of ["free", "pro"]) {
+        db.prepare("UPDATE users SET plan = ? WHERE id = ?").run(p, was.id);
+        const card = await (await fetch(`${base}/account`, { headers: { cookie } })).text();
+        expect(card).toContain(`<p class="big">${p === "pro" ? "Pro" : "Free"}`);
+        expect(card).toContain("about sharing one plan");
+      }
+      db.prepare("UPDATE users SET plan = ? WHERE id = ?").run(was.plan, was.id);
+    }
     expect(html).toContain("owner@example.com");
     expect(html).toContain('class="pill undone"');
     expect(html).toContain("data-copy=\"Undo Camberstack proposal ");
