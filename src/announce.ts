@@ -118,7 +118,7 @@ The first time you ask, Camberstack gives you a link that adds Tag Manager to yo
 
 Tag Manager is included on every plan, Free too, alongside every other service. On Free, its changes count toward the same 10 applied changes a month as the rest. What each plan covers: https://camberstack.io/plans
 
-More on what it can do: https://camberstack.io/google-tag-manager-mcp
+More on what it can do: https://camberstack.com/google-tag-manager-mcp/
 
 Adam`,
   },

@@ -399,7 +399,7 @@ export function homePage(baseUrl: string): string {
 <li>Optional <a href="/google-search-console-mcp">Search Console</a>: where you already rank, which searches you may be paying for twice, and sitemaps you approve</li>
 <li>Optional <a href="/google-analytics-mcp">Google Analytics 4</a>: which landing pages turn ad clicks into conversions</li>
 <li>Optional <a href="/google-merchant-center-mcp">Merchant Center</a>: why products are disapproved or limited, what they were earning in Shopping ads, and fixes you approve</li>
-<li>Optional <a href="/google-tag-manager-mcp">Tag Manager</a>: conversion tracking mistakes in your container, and the tags and publishes you approve to fix them</li>
+<li>Optional <a href="https://camberstack.com/google-tag-manager-mcp/">Tag Manager</a>: conversion tracking mistakes in your container, and the tags and publishes you approve to fix them</li>
 </ul>
 </div></section>
 
@@ -425,7 +425,7 @@ ${pairList([
   ["Mark or unmark an event as a key event", "Restores the previous setting"],
   ["Link or unlink a Google Ads account", "Restores the previous link"],
 ], "Undo")}
-<p class="muted small">Google Ads, <a href="/google-search-console-mcp">Search Console</a>, Google Analytics, <a href="/google-merchant-center-mcp">Merchant Center</a> and <a href="/google-tag-manager-mcp">Tag Manager</a> are each optional: untick any of them, and when you later ask about it Camberstack gives you a one-click link that adds it. The <a href="#demo">demo</a> includes a sample GA4 property. <a href="/google-analytics-mcp">More on the Google Analytics tools</a>.</p>
+<p class="muted small">Google Ads, <a href="/google-search-console-mcp">Search Console</a>, Google Analytics, <a href="/google-merchant-center-mcp">Merchant Center</a> and <a href="https://camberstack.com/google-tag-manager-mcp/">Tag Manager</a> are each optional: untick any of them, and when you later ask about it Camberstack gives you a one-click link that adds it. The <a href="#demo">demo</a> includes a sample GA4 property. <a href="/google-analytics-mcp">More on the Google Analytics tools</a>.</p>
 </div>
 </div></section>
 
@@ -516,7 +516,7 @@ const ASK_FIRST = `<h2>What to ask first</h2>
 
 /** The other Google services, for the Ads guides: each has its own page, which the guides otherwise never linked. */
 const OTHER_SERVICES = `<p>The same connection can also read <a href="/google-search-console-mcp">Search Console</a>, <a href="/google-analytics-mcp">Google Analytics 4</a>,
-<a href="/google-merchant-center-mcp">Merchant Center</a> and <a href="/google-tag-manager-mcp">Tag Manager</a>, if you leave their boxes ticked when you sign in.</p>`;
+<a href="/google-merchant-center-mcp">Merchant Center</a> and <a href="https://camberstack.com/google-tag-manager-mcp/">Tag Manager</a>, if you leave their boxes ticked when you sign in.</p>`;
 
 const CAN_CHANGE = `<h2>What it can change</h2>
 <p>Negative keywords, budgets and end dates, pausing and re-enabling, bids, targeting and bid strategy, conversion goals, and whole new
@@ -1151,112 +1151,6 @@ ${closer("Ask your AI why products aren't showing on Google.", "Free on one Merc
 }
 
 /**
- * Use-case page for Google Tag Manager (public 2026-11-11, when Google verified the four tagmanager scopes). The hero is
- * tag_manager_setup on the demo container (gtm.ts freshGtm): an Ads conversion tag on All Pages, no Conversion Linker,
- * a Universal Analytics tag. Only web (GTM-) containers are listed; custom HTML tags, variables and editing an existing
- * tag's settings aren't supported, and GTM accounts can't be created through the API.
- */
-export function tagManagerPage(baseUrl: string): string {
-  const mcpUrl = `${baseUrl}/mcp`;
-  return layout({
-    baseUrl, path: "/google-tag-manager-mcp", wide: true,
-    title: "Google Tag Manager MCP server, hosted | Camberstack",
-    description: "A hosted Google Tag Manager MCP server for Claude, ChatGPT and Cursor. Find conversion tracking problems in your container, and add, pause or remove tags and publish, only with your approval.",
-    jsonLd: {
-      "@context": "https://schema.org", "@type": "TechArticle",
-      headline: "Google Tag Manager MCP server", url: `${baseUrl}/google-tag-manager-mcp`, dateModified: "2026-11-11",
-      author: { "@type": "Organization", name: "Camberstack", url: baseUrl },
-      about: { "@type": "SoftwareApplication", name: "Camberstack", url: baseUrl },
-    },
-    body: `
-${guideHero({
-  kicker: "No Google Ads account needed",
-  title: "Google Tag Manager MCP server",
-  lede: `Ask your AI assistant why your conversions look wrong, and it reads your Tag Manager container to answer: which tags fire
-where and when, what isn't published yet, and the tracking mistakes that skew Google Ads and GA4. It can add the tag that's missing,
-pause or remove a broken one, and publish, only when you approve. Camberstack is hosted, so setup is a Google sign-in.`,
-  ctas: `<a class="btn btn-lg" href="#setup">Connect Tag Manager</a><a class="btn btn-lg btn-ghost" href="/tools#tag_manager_containers">See the tools</a>`,
-  aside: `<figure class="window" aria-label="An example answer, from the demo container">
-<div class="window-bar"><i></i><i></i><i></i><span>Demo container · northwind-plumbing.example</span></div>
-<div class="window-body">
-<p class="said you">Why does Google Ads count so many conversions?</p>
-<p class="ai">Three problems in your container:</p>
-<table class="mini"><tr><th>Tag</th><th>Problem</th></tr>
-<tr><td>Ads - Call clicks</td><td>Fires on every page, so each page view counts as a conversion</td></tr>
-<tr><td>(none)</td><td>No Conversion Linker: Safari and Firefox conversions go uncounted</td></tr>
-<tr><td>UA - pageviews (old)</td><td>Universal Analytics, which Google stopped processing in 2024</td></tr></table>
-<p class="ai">Want me to propose adding a Conversion Linker, pausing the call-click tag and deleting the old one, then publishing?</p>
-</div>
-</figure>`,
-})}
-${guideBody(`
-<h2>Questions it answers</h2>
-${pairList([
-  [`<em>"Is my conversion tracking set up right?"</em>`, "Every tag in the container, what it sends where and when it fires, and the problems worth fixing: a Google Ads conversion tag with no Conversion Linker or firing on every page, a tag that never fires, retired Universal Analytics, no Google tag"],
-  [`<em>"What's waiting to be published?"</em>`, "The live version, and the changes in the workspace that aren't on the site yet"],
-  [`<em>"Which containers do I have?"</em>`, "Every web container your Google login can read, across your Tag Manager accounts"],
-  [`<em>"Does my Google Ads conversion fire on the thank-you page?"</em>`, "Each tag's triggers, and the conversion ID and label it sends"],
-], "Reads")}
-
-<h2>Changes it can make</h2>
-<p>Ask for a change and your AI shows you a proposal first. Nothing changes until you approve it, and changes stay in the container's
-workspace until a publish puts them on your site, which is a change you approve too.</p>
-${pairList([
-  ["Add a Google tag (GA4 or Google Ads), a Google Ads conversion tag, a GA4 event tag or a Conversion Linker, on all pages, on pages whose URL contains some text, on a custom event, or on an existing trigger", "Removes the tag, and the trigger it added"],
-  ["Pause, unpause or delete a tag", "Restores the previous state, or the deleted tag"],
-  ["Publish the workspace, so the changes go live on the site", "Publishes the version that was live before"],
-  ["Create a web container", "Deletes the container"],
-  ["Delete a container: Google can't undo this, and the proposal warns you first", "None"],
-], "Undo")}
-
-<h2>Common problems</h2>
-<h3>Conversions counted on every page</h3>
-<p>A Google Ads conversion tag on the All Pages trigger counts each page view as a conversion, so the numbers run high and Smart
-Bidding chases visits instead of leads. Ask your AI to check the tag's triggers, then pause it and add one that fires on the
-thank-you page or the form's event.</p>
-<h3>No Conversion Linker</h3>
-<p>Without a Conversion Linker, Google Ads loses conversions from browsers that block third-party cookies, such as Safari and Firefox.
-Adding one is a single approved change and a publish.</p>
-<h3>Universal Analytics tags</h3>
-<p>Google stopped processing Universal Analytics in 2024, so those tags send data nowhere. They can be deleted; GA4 uses a Google tag.</p>
-
-<h2 id="setup">Set it up</h2>
-<p>Connect Camberstack in your AI app (<a href="/google-ads-claude">Claude</a>, <a href="/google-ads-chatgpt">ChatGPT</a>, or any MCP
-client with <code>${mcpUrl}</code>). On Google's sign-in screen, leave <strong>Tag Manager</strong> ticked, then ask <em>"List my Tag Manager containers"</em>.
-Already connected without it? The first time you ask, Camberstack gives you a link that adds it to the same Google account, with no reconnecting.</p>
-<p>You need a Tag Manager account, which you create at <a href="https://tagmanager.google.com">tagmanager.google.com</a>: Google doesn't let
-any app create one. A container inside it Camberstack can create for you. You don't need a Google Ads account.</p>
-
-<h2>What it can't do</h2>
-<p>Camberstack works on web containers (<code>GTM-</code> IDs), not server-side, app or AMP containers. It doesn't write custom HTML tags,
-edit variables, or change the settings of a tag it didn't add: for those, it tells you what to change in Tag Manager. A container
-managed by another app, such as Shopify's Google channel, can be read but not changed.</p>
-
-<h2>Compared with running your own</h2>
-<p>Google's Tag Manager API needs a Google Cloud project with the API enabled and an OAuth client of your own. That suits a developer
-on one laptop. Camberstack runs that part for you: one Google sign-in, and it works the same in Claude on the web, on your phone, and
-in ChatGPT. The same connection reads <a href="/google-analytics-mcp">Google Analytics 4</a> and your Google Ads conversions, the
-other two ends of the same tracking.</p>
-
-<h2>Questions</h2>
-<h3>What does it cost?</h3>
-<p>${serviceCost("Tag Manager", ", for any number of containers")}</p>
-<h3>Which Tag Manager permission do I need?</h3>
-<p>Read access to a container is enough to check it. Adding, pausing or deleting tags needs Edit, and publishing needs Publish.
-Creating or deleting a container needs administrator access to the Tag Manager account.</p>
-<h3>Can I try it first?</h3>
-<p>Yes. Ask for the demo container, a sample plumbing business's tags with the three problems above. Changes there change only the demo.</p>
-<h3>Do you store my container?</h3>
-<p>Only what's needed to show and undo the changes you approve, such as a tag you deleted, so it can be put back. Your container's
-tags and triggers are read when your AI asks and aren't kept. Details in the <a href="/privacy">privacy policy</a>.</p>
-`)}
-${closer("Ask your AI whether your conversion tracking is right.", "Free.",
-  `<a class="btn btn-lg" href="/#setup">Connect Tag Manager</a><a class="btn btn-lg btn-ghost" href="/tools#tag_manager_containers">See the tools</a>`)}
-`,
-  });
-}
-
-/**
  * Use-case page for "google analytics mcp" (720/mo, 320 → 1,000 over the year to 2026-09), "ga4 mcp" (170) and "google
  * analytics mcp server" (170): low competition, $5–41 top-of-page bid (Keyword Planner via the dev connector, 2026-11-06;
  * scripts/seo/audits/camberstack.md). The GA4 tools need no Google Ads account (tools.ts gates them on Analytics only).
@@ -1340,7 +1234,7 @@ to use the Google Analytics tools: every one of them works on your real properti
 enabled, and your own OAuth client or credentials. It reads reports, and can create key events, custom dimensions and annotations once
 you turn writes on. That suits a developer on one laptop. Camberstack is hosted, so you only sign in with Google, it works the
 same in Claude on the web, on your phone and in ChatGPT, and every change is a proposal you approve. It also reads
-your Google Ads, <a href="/google-search-console-mcp">Search Console</a>, <a href="/google-merchant-center-mcp">Merchant Center</a> and <a href="/google-tag-manager-mcp">Tag Manager</a>
+your Google Ads, <a href="/google-search-console-mcp">Search Console</a>, <a href="/google-merchant-center-mcp">Merchant Center</a> and <a href="https://camberstack.com/google-tag-manager-mcp/">Tag Manager</a>
 through the same connection.</p>
 
 <h2>Questions</h2>
@@ -1532,7 +1426,7 @@ building a campaign all still happen in Google Ads by hand.</p>
 <li><strong>Setup is a Google sign-in.</strong> No Cloud project, OAuth client or server. It's in <a href="/google-ads-claude">Claude's connector directory</a> and <a href="/google-ads-chatgpt">ChatGPT's</a>.</li>
 <li><strong>It makes the changes Google's server can't:</strong> negative keywords, budgets, bids and bid strategies, pausing, new Search, Performance Max, Display and YouTube campaigns (created paused), and <a href="/tools">more</a>.</li>
 <li><strong>You approve every change,</strong> and undo reverses it, apart from the few Google can't reverse, which warn you first.</li>
-<li><strong>The same connection reads</strong> <a href="/google-search-console-mcp">Search Console</a>, <a href="/google-analytics-mcp">Google Analytics 4</a>, <a href="/google-merchant-center-mcp">Merchant Center</a> and <a href="/google-tag-manager-mcp">Tag Manager</a>.</li>
+<li><strong>The same connection reads</strong> <a href="/google-search-console-mcp">Search Console</a>, <a href="/google-analytics-mcp">Google Analytics 4</a>, <a href="/google-merchant-center-mcp">Merchant Center</a> and <a href="https://camberstack.com/google-tag-manager-mcp/">Tag Manager</a>.</li>
 </ul>
 
 <h2>For agencies running several platforms</h2>
@@ -1663,7 +1557,7 @@ fix prices, GTINs and titles through overrides you approve. <a href="/google-mer
 published yet, and conversion tracking problems such as a Google Ads conversion tag firing on every page or no Conversion Linker.
 Through proposals you approve (<code>propose_tag_manager_changes</code>) it can add a Google tag, Google Ads conversion tag, GA4 event tag or
 Conversion Linker, pause, unpause or delete tags, create or delete a container, and publish. Tag changes reach the site only when a publish
-you approve runs. <a href="/google-tag-manager-mcp">More on the Tag Manager tools</a>.</p>
+you approve runs. <a href="https://camberstack.com/google-tag-manager-mcp/">More on the Tag Manager tools</a>.</p>
 
 <h2 id="demo">Demo account</h2>
 <p>Account <code>000-000-0001</code> is a sample plumbing business with six months of campaigns and search terms. Every tool works on it,
@@ -2056,7 +1950,7 @@ export function robotsTxt(baseUrl: string): string {
 }
 
 /** The indexable pages, in sitemap order. */
-export const SITEMAP_PATHS = ["/", "/docs", "/google-ads-claude", "/google-ads-chatgpt", "/pt/google-ads-chatgpt", "/es/google-ads-chatgpt", "/google-search-console-mcp", "/google-analytics-mcp", "/google-merchant-center-mcp", "/google-tag-manager-mcp", "/ads-mcp-servers", "/tools", "/changelog", "/about", "/privacy", "/terms"];
+export const SITEMAP_PATHS = ["/", "/docs", "/google-ads-claude", "/google-ads-chatgpt", "/pt/google-ads-chatgpt", "/es/google-ads-chatgpt", "/google-search-console-mcp", "/google-analytics-mcp", "/google-merchant-center-mcp", "/ads-mcp-servers", "/tools", "/changelog", "/about", "/privacy", "/terms"];
 
 /** `lastmod`: each page's own last-changed date (lastmod.ts), never one date for the whole site. */
 export function sitemapXml(baseUrl: string, lastmod: Record<string, string>): string {
@@ -2086,7 +1980,7 @@ export function llmsTxt(baseUrl: string, tools: ToolDoc[]): string {
 - [Google Search Console MCP (works without a Google Ads account)](${baseUrl}/google-search-console-mcp)
 - [Google Analytics MCP, GA4 (works without a Google Ads account)](${baseUrl}/google-analytics-mcp)
 - [Google Merchant Center MCP (works without a Google Ads account)](${baseUrl}/google-merchant-center-mcp)
-- [Google Tag Manager MCP (works without a Google Ads account)](${baseUrl}/google-tag-manager-mcp)
+- [Google Tag Manager MCP (works without a Google Ads account)](https://camberstack.com/google-tag-manager-mcp/)
 - [Which ad platforms have an official MCP server (Meta, TikTok, Microsoft, Google and more)](${baseUrl}/ads-mcp-servers)
 - [Every tool, with its parameters](${baseUrl}/tools)
 - [Source (MIT)](${SOURCE_URL})

@@ -49,7 +49,7 @@ login, since Google's API quota is shared by everyone; applying approved changes
 - **[GA4](https://camberstack.io/google-analytics-mcp):** landing-page and custom reports, properties and streams, key events and Google Ads links.
 - **[Merchant Center](https://camberstack.io/google-merchant-center-mcp):** product issues, disapproved products joined with what they earned in Shopping ads, and
   product fixes as overrides that never touch your feed.
-- **[Tag Manager](https://camberstack.io/google-tag-manager-mcp):** containers, tags and triggers with tracking problems flagged (a conversion tag on every page,
+- **[Tag Manager](https://camberstack.com/google-tag-manager-mcp/):** containers, tags and triggers with tracking problems flagged (a conversion tag on every page,
   no Conversion Linker, retired Universal Analytics), and proposals that add, pause or delete tags and publish.
 - **Across them:** searches you pay for that already rank organically, and landing-page speed from real Chrome users.
 

@@ -30,7 +30,7 @@ import { CancelSurvey } from "./cancel-survey.js";
 import { DisconnectSurvey } from "./disconnects.js";
 import { PaySurvey } from "./pay-survey.js";
 import { CHANGELOG } from "./changelog.js";
-import { aboutPage, changelogPage, docsPage, errorPage, infoPage, surveyPage, homePage, chatgptGuidePage, chatgptGuidePagePt, chatgptGuidePageEs, claudeGuidePage, geminiGuidePage, adsMcpServersPage, llmsTxt, merchantCenterPage, analyticsPage, tagManagerPage, plansPage, privacyPage, robotsTxt, searchConsolePage, SITEMAP_PATHS, sitemapXml, termsPage, toolsPage } from "./pages.js";
+import { aboutPage, changelogPage, docsPage, errorPage, infoPage, surveyPage, homePage, chatgptGuidePage, chatgptGuidePagePt, chatgptGuidePageEs, claudeGuidePage, geminiGuidePage, adsMcpServersPage, llmsTxt, merchantCenterPage, analyticsPage, plansPage, privacyPage, robotsTxt, searchConsolePage, SITEMAP_PATHS, sitemapXml, termsPage, toolsPage } from "./pages.js";
 import { AGENCY75_ACCOUNTS, setAgency75, setChangeCap, setDailyAds } from "./plans.js";
 import { indexNowKey, pageDates, pingIndexNow } from "./lastmod.js";
 import { readCookie } from "./http.js";
@@ -412,7 +412,6 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
     "/google-search-console-mcp": searchConsolePage(cfg.baseUrl),
     "/google-analytics-mcp": analyticsPage(cfg.baseUrl),
     "/google-merchant-center-mcp": merchantCenterPage(cfg.baseUrl),
-    "/google-tag-manager-mcp": tagManagerPage(cfg.baseUrl),
     "/ads-mcp-servers": adsMcpServersPage(cfg.baseUrl),
     "/docs": docsPage(cfg.baseUrl),
     "/tools": toolsPage(cfg.baseUrl, tools),
@@ -431,6 +430,11 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
     res.type("html").send(pages[path]!);
   };
   for (const path of Object.keys(pages)) if (path !== "/llms.txt" && path !== "/plans") app.get(path, page(path));
+  // Moved 2026-12-28 to test whether Google indexes guides on a domain with no history (~/camberstack-com/README.md).
+  app.get("/google-tag-manager-mcp", (req, r) => {
+    adConversions.captureClick(req, r);
+    r.redirect(301, "https://camberstack.com/google-tag-manager-mcp/");
+  });
   for (const alias of ["/contact", "/contact-us", "/about-us"]) app.get(alias, (_q, r) => r.redirect(301, "/about"));
   // A personal link (session.ts plansPage) counts the view in the paywall funnel; the page is the same for everyone.
   app.get("/plans", (req, _res, next) => { const u = billing.verify("plans", req.query.t); if (u) billing.track(u, "plans_view", Billing.src(req.query.src)); next(); },
