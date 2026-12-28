@@ -6,6 +6,7 @@
 export interface Release { version: string; date: string; summary: string; items?: string[] }
 
 export const CHANGELOG: Release[] = [
+  { version: "0.62.3", date: "2026-12-28", summary: "The Conversion Linker change now tells your AI when you don't need one: a Google tag on every page already does its job." },
   { version: "0.62.2", date: "2026-12-28", summary: "The Tag Manager check no longer tells you to add a Conversion Linker when your container already has a Google tag on every page: Google says that tag does the same job. If we suggested one and you added it, it does no harm and can stay." },
   { version: "0.62.1", date: "2026-12-28", summary: "Disconnecting Camberstack now tells you if you still have a paid plan, when it renews and how to cancel it. Disconnecting only removes our access to Google; it never canceled a plan, and nothing said so." },
   { version: "0.62.0", date: "2026-12-28", summary: "Share one plan with your team. Pro now includes 2 logins, and Agency and Agency 75 include 5, at the same price: invite teammates by email from your account page. Each person keeps their own Google sign-in and sees only what Google lets them open. You share the plan's account limit, and an account two of you use counts once. If the shared plan ends, gets smaller or no longer includes you, we email you what changes." },

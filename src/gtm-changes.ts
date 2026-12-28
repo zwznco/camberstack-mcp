@@ -44,7 +44,7 @@ export const PUBLIC_GTM_CHANGES = [
     fires_on: firesOn })
     .describe("Add a GA4 event tag, e.g. to send generate_lead when a form is sent; mark it as a key event with propose_analytics_changes"),
   z.object({ type: z.literal("add_conversion_linker"), container })
-    .describe("Add a Conversion Linker on every page, so Google Ads conversions from Safari and Firefox are counted"),
+    .describe("Add a Conversion Linker on every page. Not needed if a Google tag already fires on every page"),
   z.object({ type: z.literal("pause_tag"), container, tag_id: tagId }).describe("Pause a tag so it stops firing (after publishing)"),
   z.object({ type: z.literal("unpause_tag"), container, tag_id: tagId }).describe("Unpause a paused tag"),
   z.object({ type: z.literal("delete_tag"), container, tag_id: tagId }).describe("Delete a tag from the workspace (after publishing, it's gone from the site)"),
