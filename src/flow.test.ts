@@ -1145,7 +1145,7 @@ describe("OAuth + MCP end to end", () => {
     const plansHtml = await (await fetch(`${base}/plans`)).text();
     expect(plansHtml).toContain("<h2>Pro · $15/month</h2>");
     expect(plansHtml).not.toMatch(/upgrade=|\/checkout|Upgrade to/i);
-    expect(plansHtml).toContain("about sharing one plan");
+    expect(plansHtml).toContain("Pro includes 2 logins and Agency 5");
     expect(gptPlan.json).not.toHaveProperty("teams");  // on ChatGPT only the page says it
     const list = await fetch(`${base}/mcp`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method: "tools/list" }),
       headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" } });
@@ -1162,7 +1162,7 @@ describe("OAuth + MCP end to end", () => {
     const plan = await call(token, "billing", {});
     expect(plan.json).toMatchObject({ plan: "free", accounts_in_use: ["1112223333", "2223334444"], accounts_included: 1, window_days: 30 });
     expect(plan.json.upgrade_url).toContain("/upgrade?t=");
-    expect(plan.json.teams).toContain("adam@camberstack.io");
+    expect(plan.json.teams).toContain("Pro includes 2 logins");
 
     // A tampered link is refused; the real one goes to Stripe Checkout as a subscription for this user.
     expect((await fetch(link.replace(/.(?=&src=)/, (c) => (c === "A" ? "B" : "A")), { redirect: "manual" })).status).toBe(400);
@@ -1192,7 +1192,7 @@ describe("OAuth + MCP end to end", () => {
 
     const pro = await call(token, "billing", {});
     expect(pro.json.plan).toBe("pro");
-    expect(pro.json.teams).toContain("adam@camberstack.io");
+    expect(pro.json.team).toMatchObject({ role: "owner", logins_included: 2, logins_in_use: 1 });
     const portal = await fetch(pro.json.manage_billing, { redirect: "manual" });
     expect(portal.headers.get("location")).toContain("billing.stripe.com");
     expect(stripe.portalReturn).toBe(`${base}/account`);
@@ -2736,18 +2736,14 @@ describe("OAuth + MCP end to end", () => {
     expect(plusHop.headers.get("location")).toBe("/account?upgrade=plus");
     expect((await fetch(`${base}/account`, { headers: { cookie }, redirect: "manual" })).status).toBe(200);
     const html = await (await fetch(`${base}/account`, { headers: { cookie } })).text();
-    expect(html).toContain("about sharing one plan");
-    {
-      // The paid card says it too.
-      const was = db.prepare("SELECT id, plan FROM users WHERE email = 'owner@example.com'").get() as { id: string; plan: string };
-      for (const p of ["free", "pro"]) {
-        db.prepare("UPDATE users SET plan = ? WHERE id = ?").run(p, was.id);
-        const card = await (await fetch(`${base}/account`, { headers: { cookie } })).text();
-        expect(card).toContain(`<p class="big">${p === "pro" ? "Pro" : "Free"}`);
-        expect(card).toContain("about sharing one plan");
-      }
-      db.prepare("UPDATE users SET plan = ? WHERE id = ?").run(was.plan, was.id);
-    }
+    expect(html).toContain("Pro includes 2 logins and Agency 5");
+    expect(html).not.toContain("/account/team/");  // Free, not invited: nothing to manage
+    // Invited: the invitation comes before the upgrade buttons.
+    db.prepare("INSERT INTO team_members (owner_id, email, invited_at) SELECT id, 'owner@example.com', unixepoch() FROM users LIMIT 1").run();
+    const invited = await (await fetch(`${base}/account`, { headers: { cookie } })).text();
+    expect(invited.indexOf(">Join<")).toBeGreaterThan(0);
+    expect(invited.indexOf(">Join<")).toBeLessThan(invited.indexOf("Upgrade to Pro"));
+    db.prepare("DELETE FROM team_members").run();
     expect(html).toContain("owner@example.com");
     expect(html).toContain('class="pill undone"');
     expect(html).toContain("data-copy=\"Undo Camberstack proposal ");
@@ -4452,5 +4448,68 @@ describe("Merchant Center ↔ Google Ads link (demo)", () => {
     expect(undo.json.summary).toContain("Unlink Merchant Center account 000000001 from this Google Ads account ⚠");
     expect((await call(owner, "apply_changes", { proposal_id: undo.json.proposal_id })).json.status).toBe("applied");
     expect(await links()).toHaveLength(0);
+  });
+});
+
+describe("shared plans: nothing of a teammate's reaches the other side", () => {
+  it("every tool, the account page and the plan limit stay clean, on Claude and ChatGPT, as member and as owner", async () => {
+    const token = await connect(), clientId = lastClientId;
+    await call(token, "list_accounts");
+    const uid = (db.prepare("SELECT user_id FROM tool_calls ORDER BY id DESC LIMIT 1").get() as { user_id: string }).user_id;
+    const saved = db.prepare("SELECT plan, stripe_customer, stripe_sub, email, plan_reset_at FROM users WHERE id = ?").get(uid) as Record<string, string | null>;
+    const info = (db.prepare("SELECT info FROM clients WHERE client_id = ?").get(clientId) as { info: string }).info;
+    const t = Math.floor(Date.now() / 1000), secretIds = ["7770000001", "7770000002", "7770000003", "7770000004", "7770000005"];
+    const secrets = [...secretIds, ...secretIds.map((c) => `${c.slice(0, 3)}-${c.slice(3, 6)}-${c.slice(6)}`), "88812345", "Secret campaign", "third@secret.example"];
+    db.prepare("INSERT INTO users (id, google_sub, email, plan, stripe_customer, stripe_sub, created_at) VALUES ('mate', 'g-mate', 'mate@secret.example', 'pro', 'cus_mate', 'sub_mate', ?)").run(t);
+    for (const c of [...secretIds.slice(0, 4), "mc:88812345"]) db.prepare("INSERT INTO tool_calls (at, user_id, customer_id, tool, ok, ms, bytes) VALUES (?, 'mate', ?, 'account_overview', 1, 1, 1)").run(t, c);
+    db.prepare("INSERT INTO proposals (id, user_id, customer_id, changes, summary, status, created_at, applied_at) VALUES ('p-mate', 'mate', ?, '[]', 'Pause Secret campaign', 'applied', ?, ?)").run(secretIds[0], t, t);
+    const login = await fetch(`${base}/account/login`, { redirect: "manual" });
+    const cookie = await signIn(new URL(login.headers.get("location")!), stateCookie(login));
+    const sweep = async (who: string, others: string[]) => {
+      const texts: [string, string][] = [];
+      // With room for this login's account, then with the teammate holding all five.
+      for (const [full, chatgpt] of [[false, false], [false, true], [true, false], [true, true]]) {
+        db.prepare("DELETE FROM tool_calls WHERE user_id = ? OR customer_id = ?").run(uid, secretIds[4]);
+        if (full) db.prepare("INSERT INTO tool_calls (at, user_id, customer_id, tool, ok, ms, bytes) VALUES (?, 'mate', ?, 'account_overview', 1, 1, 1)").run(t, secretIds[4]);
+        db.prepare("UPDATE clients SET info = ? WHERE client_id = ?").run(chatgpt ? JSON.stringify({ ...JSON.parse(info), redirect_uris: ["https://chatgpt.com/connector/oauth/abc"] }) : info, clientId);
+        const list = (await (await fetch(`${base}/mcp`, { method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method: "tools/list" }),
+          headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json", Accept: "application/json, text/event-stream" } })).json()).result.tools as { name: string; annotations: { readOnlyHint: boolean }; inputSchema: { required?: string[] } }[];
+        // Every read tool that needs nothing, or only an account; and the ways to name someone else's proposal.
+        for (const x of list) {
+          if (!x.annotations.readOnlyHint) continue;
+          const need = x.inputSchema.required ?? [];
+          if (need.length === 0) texts.push([x.name, (await call(token, x.name)).text]);
+          else if (need.length === 1 && need[0] === "customer_id") for (const c of ["1112223333", "9998887777"]) texts.push([x.name, (await call(token, x.name, { customer_id: c })).text]);
+        }
+        for (const x of ["discard_proposal", "apply_changes", chatgpt ? "propose_undo" : "undo_changes"]) texts.push([x, (await call(token, x, { proposal_id: "p-mate" })).text]);
+      }
+      db.prepare("UPDATE clients SET info = ? WHERE client_id = ?").run(info, clientId);
+      const page = await (await fetch(`${base}/account`, { headers: { cookie } })).text();
+      expect(page).toContain('id="team"');
+      texts.push(["/account", page]);
+      expect(texts.length).toBeGreaterThan(20);
+      expect(texts.some(([, x]) => x.includes("Plan limit:"))).toBe(true);
+      for (const [name, text] of texts) for (const secret of others) expect(text.includes(secret), `${who}: ${name} shows ${secret}`).toBe(false);
+      for (const [name, text] of texts) if (name !== "/account") expect(text.includes("mate@secret.example"), `${who}: ${name} shows the address`).toBe(false);
+    };
+    try {
+      db.prepare("DELETE FROM tool_calls WHERE user_id = ?").run(uid);
+      db.prepare("UPDATE users SET plan = 'pro', stripe_customer = NULL, stripe_sub = NULL WHERE id = ?").run(uid);
+      db.prepare("INSERT INTO team_members (owner_id, email, member_id, invited_at, joined_at) VALUES ('mate', ?, ?, ?, ?)").run(saved.email, uid, t - 60, t - 60);
+      db.prepare("INSERT INTO team_members (owner_id, email, invited_at) VALUES ('mate', 'third@secret.example', ?)").run(t - 60);
+      await sweep("member", secrets);
+      // The other way round: this user pays, the teammate is the member.
+      db.prepare("DELETE FROM team_members").run(); db.prepare("DELETE FROM tool_calls WHERE user_id = ?").run(uid);
+      db.prepare("UPDATE users SET stripe_customer = 'cus_o', stripe_sub = 'sub_o' WHERE id = ?").run(uid);
+      db.prepare("UPDATE users SET stripe_sub = NULL WHERE id = 'mate'").run();
+      db.prepare("INSERT INTO team_members (owner_id, email, member_id, invited_at, joined_at) VALUES (?, 'mate@secret.example', 'mate', ?, ?)").run(uid, t - 60, t - 60);
+      await sweep("owner", secrets.slice(0, -1));
+      // Clean at the source: the guard had nothing to blank.
+      expect(db.prepare("SELECT count(*) n FROM team_events WHERE kind = 'leak'").get()).toEqual({ n: 0 });
+    } finally {
+      db.prepare("UPDATE clients SET info = ? WHERE client_id = ?").run(info, clientId);
+      db.prepare("DELETE FROM team_members").run(); db.prepare("DELETE FROM users WHERE id = 'mate'").run(); db.prepare("DELETE FROM tool_calls WHERE user_id = 'mate'").run(); db.prepare("DELETE FROM proposals WHERE id = 'p-mate'").run();
+      db.prepare("UPDATE users SET plan = ?, stripe_customer = ?, stripe_sub = ? WHERE id = ?").run(saved.plan, saved.stripe_customer, saved.stripe_sub, uid);
+    }
   });
 });

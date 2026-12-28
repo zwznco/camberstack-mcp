@@ -3,6 +3,7 @@
  * wrappers over these methods, which keeps them testable with a fake Ads client.
  */
 import { endConnection, type DisconnectHow } from "./disconnects.js";
+import { invitesFor, logTeam, MEMBER_LIMIT_NOTE, seats, teamEndedAt, teamOf, type Team } from "./teams.js";
 import { randomUUID } from "node:crypto";
 import { nextStep } from "./unreadable.js";
 import type { DB, ProposalRow, UserRow } from "./db.js";
@@ -12,7 +13,7 @@ import {
   AdsApiError, AdsClient, NotConnectedError, NotGrantedError, SEARCH_CONSOLE_SCOPE, SearchConsoleClient, micros, refreshGoogleToken, revokeGoogleToken,
   type GoogleCreds, type GrantKind, type SearchAnalyticsRequest, type SearchAnalyticsRow, type UrlInspection,
 } from "./google.js";
-import { ACCOUNT_CHOICE_PREFIX, ACCOUNT_WINDOW_DAYS, CHANGE_LIMIT_PREFIX, DAILY_LIMIT_PREFIX, dailyAds, freeDailyAds, utcDay, FREE_TOOLS, PLUS_FEATURE_PREFIX, PLUS_TOOLS, TREND_REPORT, changeCap, changeCapFrom, freeChanges, AGENCY_PRICE_LABEL, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, PLAN_LIMIT_PREFIX, PLUS_ACCOUNTS, PLUS_PRICE_LABEL, PRO_PRICE_LABEL, SwitchNotice, accountsLabel, isPaid, poolOf, planLabel, type Plan, type Pool } from "./plans.js";
+import { AGENCY_LOGINS, PRO_LOGINS, ACCOUNT_CHOICE_PREFIX, ACCOUNT_WINDOW_DAYS, CHANGE_LIMIT_PREFIX, DAILY_LIMIT_PREFIX, dailyAds, freeDailyAds, utcDay, FREE_TOOLS, PLUS_FEATURE_PREFIX, PLUS_TOOLS, TREND_REPORT, changeCap, changeCapFrom, freeChanges, AGENCY_PRICE_LABEL, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, PLAN_LIMIT_PREFIX, PLUS_ACCOUNTS, PLUS_PRICE_LABEL, PRO_PRICE_LABEL, SwitchNotice, accountsLabel, isPaid, poolOf, planLabel, type Plan, type Pool } from "./plans.js";
 import { AnalyticsClient, DEMO_PROPERTY, DemoAnalytics, routedAnalytics, type Analytics } from "./ga4.js";
 import { oneRowPerOffer, DEMO_MERCHANT, DemoMerchant, MerchantClient, OverrideStore, routedMerchant, type Merchant, type MerchantAccount } from "./merchant.js";
 import { McChangeSchema, isMcTarget, resolveMcChange, writeMc, type McChange, type McOp, type McResolved } from "./merchant-changes.js";
@@ -293,8 +294,8 @@ export const hasLimit = (query: string) => LIMIT_TAIL.test(query.replace(/[\s;]+
 /** The query without its trailing LIMIT, PARAMETERS kept: undoes capLimit's addition. */
 export const dropLimit = (query: string) => query.replace(/\s*\blimit\s+\d+(?=(\s+parameters\b[\s\S]*)?$)/i, "");
 
-/** billing, outside ChatGPT (there the plans page says it): the pages' TEAM_LINE as a fact. Sharing isn't built, so it promises nothing. */
-const TEAM_NOTE = "Each person needs their own plan today. A team that wants to share one can email adam@camberstack.io.";
+/** billing on Free, outside ChatGPT (there the plans page says it): what a shared plan takes. */
+const TEAM_NOTE = `Pro includes ${PRO_LOGINS} logins and Agency ${AGENCY_LOGINS}: the owner invites teammates from their account page.`;
 /** Tools that take an account but never pass the plan gate (checkAccount): nothing may stand between a user and undoing a change. */
 const UNGATED = ["change_history", "undo_changes", "billing"];
 
@@ -385,7 +386,7 @@ export class UserSession {
    * upgrade pitches there). A paying Plus user's link goes to Stripe's billing portal, which switches the subscription.
    */
   private nextPlan(): { plan: Plan; price: string; accounts_included: number; upgrade_url: string | null } | null {
-    if (this.chatgpt) return null;
+    if (this.chatgpt || this.team()?.role === "member") return null;  // the owner moves a shared plan
     const p = this.planName;
     if (p === "free" || p === "plus") return { plan: "pro", price: PRO_PRICE_LABEL, accounts_included: this.deps.proAccounts, upgrade_url: this.deps.billingLink?.("upgrade", this.user.id) ?? null };
     // Paid Pro switches in Stripe's billing portal (the agency link sends a paying user there); complimentary Pro checks out.
@@ -405,6 +406,45 @@ export class UserSession {
     this.user.plan = (this.deps.db.prepare("SELECT plan FROM users WHERE id = ?").get(this.user.id) as { plan: string } | undefined)?.plan ?? this.user.plan;
   }
 
+  /** Who shares this plan (teams.ts), read fresh; null on a plan of one's own. */
+  private team(): Team | null {
+    return this.isPro ? teamOf(this.deps.db, this.user.id) : null;
+  }
+
+  /**
+   * The last guard on text Camberstack writes itself (tools.ts: notices, billing, account lists): an account only teammates have used,
+   * that this login can't be seen to reach, is blanked, logged and reported. It should never fire: whatever built the text leaked.
+   * `asked` is the id the call was about, which the user gave. Google's own answers aren't checked: they come from this login's access.
+   */
+  hideTeammates(text: string, tool: string, asked: string | null): string {
+    const team = this.team();
+    if (!team) return text;
+    const reach = new Set((accountsCache.get(this.user.id)?.list ?? []).map((a) => a.customerId));
+    let out = text, n = 0;
+    for (const pool of ["ads", "mc"] as const) {
+      const own = this.ownAccounts(pool, team);
+      for (const c of this.accountsInUse(pool)) {
+        if (own.has(c) || reach.has(c) || c === asked) continue;
+        const id = c.replace("mc:", ""), dashed = id.length === 10 ? `|${id.slice(0, 3)}-${id.slice(3, 6)}-${id.slice(6)}` : "";
+        const cut = out.replace(new RegExp(`(?<![\\w-])(?:mc:)?(?:${id}${dashed})(?![\\w-])`, "g"), "(a teammate's account)");
+        if (cut !== out) n++;
+        out = cut;
+      }
+    }
+    if (n) {
+      logTeam(this.deps.db, "leak", team.owner.id, this.user.id, `${tool}: ${n}`);
+      reportBug(`team leak blocked in ${tool}`, tool);
+    }
+    return out;
+  }
+
+  /** Whose calls count toward the plan's accounts, each from when: this user's, or everyone's on a shared plan. */
+  private sharers(from: number, team: Team | null): { id: string; from: number }[] {
+    if (!team) return [{ id: this.user.id, from }];
+    const window = now() - ACCOUNT_WINDOW_DAYS * 86400;
+    return team.people.map((p) => ({ id: p.id, from: Math.max(window, p.since, p.reset) }));
+  }
+
   /**
    * Google Ads accounts this user has run tools on in the window: what a plan is sized by. Accounts used,
    * not accounts reachable, so a manager login that can see 50 clients isn't charged for 50. The demo never
@@ -422,17 +462,22 @@ export class UserSession {
    * flipped it back (duosco, 2026-12-07 and 12-10).
    */
   private usage(pool: Pool = "ads"): { c: string; last: number }[] {
-    return this.usedBetween(pool, this.accountWindow(pool).from);
+    return this.usedBetween(pool, this.sharers(this.accountWindow(pool).from, this.team()));
+  }
+
+  /** The accounts of a shared plan this login has used itself: the only ones it is shown by id. */
+  private ownAccounts(pool: Pool, team: Team): Set<string> {
+    return new Set(this.usedBetween(pool, this.sharers(0, team).filter((w) => w.id === this.user.id)).map((u) => u.c));
   }
 
   // max(id): a same-second tie goes to the later call, so switch_account's account is the active one.
-  private usedBetween(pool: Pool, from: number, to = Number.MAX_SAFE_INTEGER): { c: string; last: number }[] {
+  private usedBetween(pool: Pool, who: { id: string; from: number }[], to = Number.MAX_SAFE_INTEGER): { c: string; last: number }[] {
     return this.deps.db.prepare(`SELECT customer_id c, max(at) last FROM tool_calls
-        WHERE user_id = ? AND ok = 1 AND customer_id IS NOT NULL AND customer_id NOT IN (?, ?, ?, ?, ?) AND (customer_id LIKE 'mc:%') = ? AND at >= ? AND at < ?
+        WHERE (${who.map(() => "(user_id = ? AND at >= ?)").join(" OR ")}) AND ok = 1 AND customer_id IS NOT NULL AND customer_id NOT IN (?, ?, ?, ?, ?) AND (customer_id LIKE 'mc:%') = ? AND at < ?
           AND tool NOT IN (${UNGATED.map(() => "?").join(", ")})
         GROUP BY customer_id ORDER BY last DESC, max(id) DESC, c`)
-      .all(this.user.id, DEMO_CID, GA_TARGET, SC_TARGET, GTM_TARGET, `mc:${DEMO_MERCHANT}`, pool === "mc" ? 1 : 0,
-        from, to, ...UNGATED) as { c: string; last: number }[];
+      .all(...who.flatMap((w) => [w.id, w.from]), DEMO_CID, GA_TARGET, SC_TARGET, GTM_TARGET, `mc:${DEMO_MERCHANT}`, pool === "mc" ? 1 : 0,
+        to, ...UNGATED) as { c: string; last: number }[];
   }
 
   /**
@@ -441,15 +486,16 @@ export class UserSession {
    * the user picks which account Free keeps (noticeChoice), not whichever their AI touched last; before this the rest
    * stayed locked until every one aged out (operator, 2026-12-20, ahead of trial codes for agencies). Only the account
    * window: the change cap still counts changes made while paid (capCounted, operator 2026-12-13).
-   * `afterPaid` is set while that restart applies.
+   * `afterPaid` is set while that restart applies. Leaving a shared plan (teams.ts) counts as a paid plan ending.
    */
   accountWindow(pool: Pool = "ads"): { from: number; afterPaid: number | null } {
     const from = Math.max(now() - ACCOUNT_WINDOW_DAYS * 86400, this.user.plan_reset_at ?? 0);
     if (this.isPro) return { from, afterPaid: null };
     // Read fresh: the billing sweep sets it while a session is open.
-    const ended = (this.deps.db.prepare("SELECT paid_ended_at FROM users WHERE id = ?").get(this.user.id) as { paid_ended_at: number | null } | undefined)?.paid_ended_at;
+    const ended = Math.max((this.deps.db.prepare("SELECT paid_ended_at FROM users WHERE id = ?").get(this.user.id) as { paid_ended_at: number | null } | undefined)?.paid_ended_at ?? 0,
+      teamEndedAt(this.deps.db, this.user.id) ?? 0);
     if (!ended || ended <= from) return { from, afterPaid: null };
-    return this.usedBetween(pool, from, ended).length > this.accountLimit ? { from: ended, afterPaid: ended } : { from, afterPaid: null };
+    return this.usedBetween(pool, [{ id: this.user.id, from }], ended).length > this.accountLimit ? { from: ended, afterPaid: ended } : { from, afterPaid: null };
   }
 
   /** A sentence for the choice notices while accountWindow restarts after a paid plan, else "". */
@@ -467,7 +513,9 @@ export class UserSession {
    * `opensOn` is when a slot (and so a locked account) opens up.
    */
   planState(managers: Set<string>, pool: Pool = "ads") {
-    const running = [...(inFlight.get(this.user.id)?.keys() ?? [])].filter((c) => poolOf(c) === pool);
+    const team = this.team();
+    const inFlightOf = (id: string) => [...(inFlight.get(id)?.keys() ?? [])].filter((c) => poolOf(c) === pool);
+    const running = (team ? team.people.map((p) => p.id) : [this.user.id]).flatMap(inFlightOf);
     const seen = new Set<string>();
     const ranked = [...running.map((c) => ({ c, last: now() })), ...this.usage(pool)]
       .filter((u) => !managers.has(u.c) && !seen.has(u.c) && seen.add(u.c));
@@ -476,8 +524,19 @@ export class UserSession {
     const full = ranked.length >= limit;
     // A slot opens when the plan drops below its limit: once the limit-th most recent account ages out (older ones go first).
     const frees = ranked[limit - 1];
+    // On a shared plan, an account only teammates have used is counted but never named: this login may have no access to it.
+    const own = team && new Set([...inFlightOf(this.user.id), ...this.ownAccounts(pool, team)]);
+    const named = (cs: string[]) => (own ? cs.filter((c) => own.has(c)) : cs);
+    const list = (cs: string[]) => {
+      const n = cs.length - named(cs).length;
+      return [...named(cs), ...(n ? [`${n} only teammates have used`] : [])].join(", ");
+    };
+    const oldest = active.at(-1);
     return {
-      used, active,
+      used, active, team,
+      /** For anything shown to the user: used and active without teammates' accounts, active as text with those counted, and the next to free up. */
+      shown: { used: named(used), active: named(active), activeText: list(active),
+        oldest: oldest && named([oldest]).length ? oldest : "the account that's gone unused longest" },
       /** At the limit: a new account is refused. */
       full,
       allows: (cid: string) => active.includes(cid) || !full,
@@ -497,11 +556,12 @@ export class UserSession {
    * `picked` (switch_account only) is the user's answer to the "Account choice:" notice: it takes that account without asking again.
    */
   checkAccount(customerId: string, picked = false, previewable = false): Promise<Release> {
-    const prev = gateQueue.get(this.user.id) ?? Promise.resolve();
+    const key = this.team()?.owner.id ?? this.user.id;  // one queue per plan: teammates share its accounts
+    const prev = gateQueue.get(key) ?? Promise.resolve();
     const run = prev.then(() => this.admit(bareCid(customerId), picked, previewable));
     const tail = run.then(() => {}, () => {});
-    gateQueue.set(this.user.id, tail);
-    void tail.then(() => { if (gateQueue.get(this.user.id) === tail) gateQueue.delete(this.user.id); });
+    gateQueue.set(key, tail);
+    void tail.then(() => { if (gateQueue.get(key) === tail) gateQueue.delete(key); });
     return run;
   }
 
@@ -546,7 +606,7 @@ export class UserSession {
           // The same look at a locked account: a full plan is where a user wants it most ("a quick read-only look at each account",
           // Forum & Lex, 2026-11-17, a month into using their one Free account). Read-only, so it opens nothing.
           if (previewable && pool === "ads" && this.previewOpen(cid)) {
-            return this.takePreview(cid, "locked", `the plan's accounts are taken (${st.active.join(", ")}), so nothing else can be done on it `
+            return this.takePreview(cid, "locked", `the plan's accounts are taken (${st.shown.activeText}), so nothing else can be done on it `
               + (st.opensOn ? `until a slot opens on ${st.opensOn}` : "for now"));
           }
           this.refuse(cid, st, pool);
@@ -628,10 +688,11 @@ export class UserSession {
   // against the directories' reliability metrics. lifecycle.ts limit_reached matches it on the text.
   private refuse(cid: string, st: ReturnType<UserSession["planState"]>, pool: Pool): never {
     const used = `${PLAN_LIMIT_PREFIX} Camberstack has been used on ${accountsLabel(st.used.length, pool)} in the last ${ACCOUNT_WINDOW_DAYS} days`;
-    const rule = `covers ${this.accountLimit} at a time (active: ${st.active.join(", ")}), with no switching between them.`;
+    const rule = `covers ${this.accountLimit} at a time (active: ${st.shown.activeText}), with no switching between them.`;
     // A slot opens when the least recently used active account goes ACCOUNT_WINDOW_DAYS unused; using it again moves the date.
-    const date = `on ${st.opensOn}, if ${st.active.at(-1)} isn't used again before then`;
-    const common = { plan: this.planName, accounts_in_use: st.used, active_accounts: st.active,
+    const date = `on ${st.opensOn}, if ${st.shown.oldest} isn't used again before then`;
+    const common = { plan: this.planName, accounts_in_use: st.shown.used, active_accounts: st.shown.active,
+      ...(st.team ? { used_only_by_teammates: st.used.length - st.shown.used.length } : {}),
       accounts_included: this.accountLimit, window_days: ACCOUNT_WINDOW_DAYS, refused_account: cid,
       switching: `none: another account opens ${date}`,
       still_available: ["the active accounts", this.tool("undo_changes"), "change_history", "billing"],
@@ -640,7 +701,8 @@ export class UserSession {
     if (this.isPro) {
       const next = this.nextPlan(), name = planLabel(this.planName);
       throw new SwitchNotice(`${used}; ${name} ${rule} Another opens ${date}.`
-        + (next ? ` ${planLabel(next.plan)} (${next.price}) covers up to ${next.accounts_included}, switched to from the billing page (upgrade_url).` : ""),
+        + (next ? ` ${planLabel(next.plan)} (${next.price}) covers up to ${next.accounts_included}, switched to from the billing page (upgrade_url).` : "")
+        + (st.team?.role === "member" ? ` ${MEMBER_LIMIT_NOTE}` : ""),
         { stop: "plan_limit", ...common, ...(next ? { upgrade: { ...next, cancel: "any time", upgrade_url_expires: next.upgrade_url ? "7 days; personal to this user" : null } } : {}),
           contact: "adam@camberstack.io" });
     }
@@ -875,16 +937,32 @@ export class UserSession {
 
   /** What billing shows of the plan's use: Google Ads accounts, and Merchant Center accounts once there are any (a separate allowance of the same size). */
   private planUsage() {
-    const mc = this.accountsInUse("mc");
-    return { accounts_in_use: this.accountsInUse(), accounts_included: this.accountLimit, window_days: ACCOUNT_WINDOW_DAYS,
-      ...(mc.length ? { merchant_center_accounts_in_use: mc.map((c) => c.slice(3)), merchant_center_accounts_included: this.accountLimit } : {}) };
+    const team = this.team();
+    const count = (pool: Pool) => {
+      const all = this.accountsInUse(pool), own = team && this.ownAccounts(pool, team), named = own ? all.filter((c) => own.has(c)) : all;
+      return { all, named, hidden: all.length - named.length };
+    };
+    const ads = count("ads"), mc = count("mc");
+    return { accounts_in_use: ads.named, ...(ads.hidden ? { accounts_used_only_by_teammates: ads.hidden } : {}),
+      accounts_included: this.accountLimit, window_days: ACCOUNT_WINDOW_DAYS,
+      ...(mc.all.length ? { merchant_center_accounts_in_use: mc.named.map((c) => c.slice(3)),
+        ...(mc.hidden ? { merchant_center_accounts_used_only_by_teammates: mc.hidden } : {}), merchant_center_accounts_included: this.accountLimit } : {}) };
+  }
+
+  /** What billing says about sharing the plan (teams.ts): on ChatGPT too, since it's what the plan already has, or an invitation waiting. */
+  private teamInfo() {
+    if (this.isPro && this.team()?.role === "member") return { team: { role: "member", note: "This plan is shared with the user, and its owner pays for it. They can leave it on their Camberstack account page." } };
+    const s = seats(this.deps.db, this.user.id);
+    if (s) return { team: { role: "owner", logins_included: s.included, logins_in_use: s.used, note: "The user can invite or remove teammates on their Camberstack account page." } };
+    return invitesFor(this.deps.db, this.user.email).length
+      ? { team_invitation: "Someone invited the user to share their Camberstack plan. To join, they sign in on the account page at camberstack.io/account." } : {};
   }
 
   plan() {
     if (this.chatgpt) {
       const usage = this.planUsage();
-      return this.isPro ? { plan: this.planName, ...usage, ...this.dailyAdsUsage(), plans_page: this.plansPage }
-        : { plan: "free", ...usage, ...this.dailyAdsUsage(), ...this.changeUsage(), included: this.freeIncluded(),
+      return this.isPro ? { plan: this.planName, ...usage, ...this.dailyAdsUsage(), ...this.teamInfo(), plans_page: this.plansPage }
+        : { plan: "free", ...usage, ...this.teamInfo(), ...this.dailyAdsUsage(), ...this.changeUsage(), included: this.freeIncluded(),
             note: changeCap() ? "More applied changes, or more accounts at a time, need a different plan." : "More accounts at a time need a different plan.", plans_page: this.plansPage };
     }
     const upgrade = this.deps.billingLink?.("upgrade", this.user.id) ?? null;
@@ -895,8 +973,10 @@ export class UserSession {
     const agency75 = agency75Url ? { agency75: `up to ${accountsLabel(this.deps.agency75Accounts!)}, ${AGENCY75_PRICE_LABEL}, cancel any time`, agency75_upgrade_url: agency75Url } : {};
     const account_page = `${this.deps.baseUrl}/account`;
     const usage = this.planUsage();
+    // A member has nothing to manage, buy or cancel here: the owner does.
+    if (this.team()?.role === "member") return { plan: this.planName, account_page, ...usage, ...this.dailyAdsUsage(), ...this.teamInfo() };
     return this.isPro
-      ? { plan: this.planName, account_page, ...usage, ...this.dailyAdsUsage(), teams: TEAM_NOTE,
+      ? { plan: this.planName, account_page, ...usage, ...this.dailyAdsUsage(), ...this.teamInfo(),
           // Paid is plan = 'plus', 'pro' or 'agency' with a Stripe customer. Otherwise it's complimentary (PRO_EMAILS, or
           // grandfathered Plus with no subscription): nothing to manage or cancel.
           ...(isPaid(this.user.plan) && this.user.stripe_customer
@@ -907,7 +987,7 @@ export class UserSession {
           ...(this.planName === "agency" ? agency75 : {}),
           ...(this.planName === "plus" && upgrade ? { pro: `${changeCap() ? "unlimited applied changes, on " : ""}up to ${accountsLabel(this.deps.proAccounts)}, ${PRO_PRICE_LABEL}, cancel any time`, pro_upgrade_url: upgrade } : {}) }
       : { plan: "free", account_page, ...usage, ...this.dailyAdsUsage(), ...this.changeUsage(),
-          included: this.freeIncluded(), teams: TEAM_NOTE,
+          included: this.freeIncluded(), ...this.teamInfo(), teams: TEAM_NOTE,
           ...(plusUrl ? { plus: `unlimited applied changes and ${TREND_REPORT}, on 1 Google Ads account, ${PLUS_PRICE_LABEL}, cancel any time`, plus_upgrade_url: plusUrl } : {}),
           pro: `${changeCap() ? "unlimited applied changes and the trend report, on " : "the trend report, on "}up to ${accountsLabel(this.deps.proAccounts)}, ${PRO_PRICE_LABEL}, cancel any time`,
           upgrade_url: upgrade, ...agency, ...agency75,

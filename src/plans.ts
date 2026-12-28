@@ -29,6 +29,10 @@ export const isPaid = (plan: string | null | undefined) => (PAID_PLANS as readon
 export const planLabel = (plan: string) => plan === "agency75" ? "Agency 75" : plan === "agency" ? "Agency" : plan === "pro" ? "Pro" : plan === "plus" ? "Plus" : "Free";
 /** Google Ads accounts a paid plan covers at a time. */
 export const planAccounts = (plan: string) => plan === "agency75" ? AGENCY75_ACCOUNTS : plan === "agency" ? AGENCY_ACCOUNTS : plan === "pro" ? PRO_ACCOUNTS : PLUS_ACCOUNTS;
+/** Logins a plan includes, the owner's among them (teams.ts). */
+export const PRO_LOGINS = 2;
+export const AGENCY_LOGINS = 5;
+export const planLogins = (plan: string) => plan === "agency75" || plan === "agency" ? AGENCY_LOGINS : plan === "pro" ? PRO_LOGINS : 1;
 /** "$7/month" … "$99/month"; Free is "$0". */
 export const planPrice = (plan: string) => plan === "agency75" ? AGENCY75_PRICE_LABEL : plan === "agency" ? AGENCY_PRICE_LABEL : plan === "pro" ? PRO_PRICE_LABEL : plan === "plus" ? PLUS_PRICE_LABEL : "$0";
 

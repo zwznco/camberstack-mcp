@@ -19,6 +19,7 @@ import { Analytics, BEACON_JS, gtagJs, parseBeacon } from "./analytics.js";
 import { mountAdmin } from "./admin.js";
 import { mountAccount } from "./account.js";
 import { mountFeedback, submitFeedback } from "./feedback.js";
+import { checkTeams } from "./teams.js";
 import { Billing } from "./billing.js";
 import { AdConversions } from "./adconversions.js";
 import { Lifecycle, RUN_EVERY, lifecycleSigningKey } from "./lifecycle.js";
@@ -227,6 +228,7 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
     session: (userId, o) => UserSession.load(accountDeps, userId, o),
     adminUrl: cfg.adminUrl,
     whyDisconnect: (userId) => disconnectSurvey.form(userId),
+    mail: cfg.mail, mailFetch: overrides.mailFetch,
   });
   disconnectSurvey.mount(app, info);
   const feedbackDeps = {
@@ -501,7 +503,7 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
   };
   const startJobs = () => {
     every(10 * 60_000, "db sweep", () => sweep(db));
-    void every(HOUR, "billing sweep", () => billing.sweep())();  // also at boot: a restart mustn't delay a downgrade an hour
+    void every(HOUR, "billing sweep", async () => { await billing.sweep(); checkTeams(db); })();  // also at boot: a restart mustn't delay a downgrade an hour
     every(RUN_EVERY, "lifecycle", () => lifecycle.run());  // upgrade emails go when a session ends, not on the hour
     every(HOUR, "announcements", () => announcements.resume());
     every(60_000, "transactional mail", () => lifecycle.transactional());

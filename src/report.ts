@@ -18,6 +18,7 @@ import { SC_TARGET } from "./search-console-changes.js";
 import { now } from "./db.js";
 import { CHANGES_COUNTED_FROM, capCounted } from "./session.js";
 import { ADS_SCOPE, ANALYTICS_EDIT_SCOPE, ANALYTICS_SCOPE, MERCHANT_SCOPE, SEARCH_CONSOLE_READONLY_SCOPE, SEARCH_CONSOLE_SCOPE, TAG_MANAGER_SCOPES } from "./google.js";
+import { teamLabel } from "./teams.js";
 import { ACCOUNT_WINDOW_DAYS, AGENCY_PRICE_LABEL, AGENCY75_PRICE_LABEL, SERVICE_LABELS, listedServices, CHANGE_LIMIT_PREFIX, PLAN_LIMIT_PREFIX, PLUS_PRICE_LABEL, changeCap, changeCapFrom, PRO_PRICE_LABEL, SWITCH_NOTICE_PREFIX, payingSql } from "./plans.js";
 
 /** SQL: the client `cl` (a clients row) is ChatGPT's, by its redirect URIs. */
@@ -532,7 +533,7 @@ export function userDetail(db: DB, id: string, since = 0) {
   const all = <T>(sql: string) => db.prepare(sql).all(id) as T[];
   const calls = <T>(sql: string) => db.prepare(sql).all(id, since) as T[];
   return {
-    user,
+    user, team: teamLabel(db, id),
     totals: db.prepare("SELECT count(*) calls, coalesce(sum(ok = 0), 0) errors, cast(coalesce(avg(ms), 0) AS int) avg_ms FROM tool_calls WHERE user_id = ? AND at >= ?").get(id, since) as
       { calls: number; errors: number; avg_ms: number },
     // ok_calls = 0: only ever stopped (a switch notice before 0.19.0, a plan refusal) or failed, so not used.

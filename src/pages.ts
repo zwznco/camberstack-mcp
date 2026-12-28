@@ -5,7 +5,7 @@
 
 import type { Release } from "./changelog.js";
 import { z } from "zod";
-import { ACCOUNT_WINDOW_DAYS, AGENCY_ACCOUNTS, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, agency75Clause, agency75On, FREE_TOOLS, TREND_REPORT, listedServices, AGENCY_PRICE_LABEL, PLUS_PRICE_LABEL, PRO_ACCOUNTS, PRO_PRICE_LABEL, changeCap, dailyAds, freeChanges, freeChangesShort, freeDailyAds, servicesAnd, servicesOr } from "./plans.js";
+import { AGENCY_LOGINS, PRO_LOGINS, ACCOUNT_WINDOW_DAYS, AGENCY_ACCOUNTS, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, agency75Clause, agency75On, FREE_TOOLS, TREND_REPORT, listedServices, AGENCY_PRICE_LABEL, PLUS_PRICE_LABEL, PRO_ACCOUNTS, PRO_PRICE_LABEL, changeCap, dailyAds, freeChanges, freeChangesShort, freeDailyAds, servicesAnd, servicesOr } from "./plans.js";
 import type { ToolDoc } from "./tools.js";
 
 /** A phrase at the start of a sentence. */
@@ -24,11 +24,10 @@ const serviceCost = (name: string, extra = "") => `${name} is included on every 
   + (capOn() ? ` On Free, its applied changes count toward the ${freeChanges()}, together with every other service's; reading never counts.${plusLine()}` : "");
 
 const CONTACT = "adam@camberstack.io";
-/**
- * On the homepage's Pro and Agency cards, /plans (all a ChatGPT user sees of plans) and the account page's plan card. Sharing isn't built, so it
- * invites a question and promises nothing (projects/camberstack/README.md, Team seats). The billing tool says the same (session.ts TEAM_NOTE).
- */
-export const TEAM_LINE = `<p class="muted small">Working as a team? <a href="mailto:${CONTACT}?subject=Sharing%20one%20plan">Email us</a> about sharing one plan.</p>`;
+/** Where plans are described to someone without extra logins: /plans (all a ChatGPT user sees of plans) and the account page's Free and Plus cards. */
+export const TEAM_LINE = `<p class="muted small">Working as a team? Pro includes ${PRO_LOGINS} logins and Agency ${AGENCY_LOGINS}, sharing one plan's accounts. Need more? <a href="mailto:${CONTACT}?subject=Sharing%20one%20plan">Email us</a>.</p>`;
+/** On the homepage's Pro and Agency cards. */
+const loginsLine = (n: number) => `<p class="muted small"><strong>${n} logins</strong>: invite ${n === 2 ? "a teammate" : `up to ${n - 1} teammates`} from your account page. You share the plan's accounts, each with your own Google sign-in.</p>`;
 /**
  * The daily Google Ads request limits (plans.ts setDailyAds), stated once in the docs, the troubleshooting entry and /plans.
  * Set where almost nobody reaches them, so they stay out of the pitch. "" when neither is set. Leading space.
@@ -41,7 +40,7 @@ const dailyLimitsLine = () => {
     + " A request is a read of, or proposal for, a real Google Ads account; applying approved changes, the demo account and the other Google services never count. The count resets at midnight UTC.";
 };
 // Each policy keeps its own date: changing the terms mustn't re-date a privacy policy Google is reviewing.
-const PRIVACY_UPDATED = "2026-12-26"; // when and how a connection ended, and the optional reason
+const PRIVACY_UPDATED = "2026-12-28"; // team logins: invited addresses
 const TERMS_UPDATED = "2026-11-11"; // Tag Manager went public
 
 const CSS = `
@@ -93,6 +92,7 @@ ol.steps>li{margin-bottom:28px}
 .acct .grid{margin-top:0}.acct .card{display:flex;flex-direction:column;gap:10px}
 .label{font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:0}
 .big{font-size:26px;font-weight:600;letter-spacing:-.01em;margin:0}
+.acct .team + .grid{margin-top:20px}.acct .team button.btn{border:0;font:inherit;cursor:pointer}.acct .team ul{margin:0}.acct .team input[type=email]{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;max-width:100%}
 .acct .card p{margin:0}.acct .card .btn{align-self:flex-start;margin-top:auto}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;background:var(--muted)}.dot.ok{background:#2f9e6e}
 .chips{display:flex;flex-wrap:wrap;gap:6px}.chip{font-size:13px;border:1px solid var(--line);border-radius:99px;padding:2px 10px;color:var(--muted)}
@@ -463,11 +463,11 @@ Changes there never reach Google, and the demo doesn't count as one of your plan
 <p class="plan-cta"><a class="btn" href="/account?upgrade=plus">Get Plus</a></p><p class="muted small">Connect Camberstack to your AI app first; you'll sign in with the same Google account.</p></div>`}
 <div class="plan${capOn() ? "" : " plan-pro"}"><h3>Pro</h3><p class="price">${PRO_PRICE_LABEL}</p><p>${paidCovers()} <strong>up to ${PRO_ACCOUNTS} Google Ads accounts</strong>, for owners with a few brands and freelancers with a few clients. Cancel any time; you keep Pro until the end of the month you paid for.</p>
 <p class="plan-cta"><a class="btn${capOn() ? " btn-ghost" : ""}" href="/account?upgrade=1">Upgrade to Pro</a></p>${capOn() ? "" : `<p class="muted small">Connect Camberstack to your AI app first; you'll sign in with the same Google account.</p>`}
-${TEAM_LINE}</div>
+${loginsLine(PRO_LOGINS)}</div>
 <div class="plan"><h3>Agency</h3><p class="price">${AGENCY_PRICE_LABEL}</p><p>${paidCovers()} <strong>up to ${AGENCY_ACCOUNTS} Google Ads accounts</strong>, for agencies and anyone managing clients through a manager (MCC) account. Already on Pro? Switch from your account page; the difference is prorated.</p>
 <p class="plan-cta"><a class="btn btn-ghost" href="/account?upgrade=agency">Upgrade to Agency</a></p>${agency75On() ? `
 <p class="muted small">More clients? <strong>Agency 75</strong> covers up to ${AGENCY75_ACCOUNTS} accounts for ${AGENCY75_PRICE_LABEL}. <a href="/account?upgrade=agency75">Upgrade to Agency 75</a></p>` : ""}
-${TEAM_LINE}</div>
+${loginsLine(AGENCY_LOGINS)}</div>
 </div>
 </div></section>
 
@@ -1676,6 +1676,8 @@ ${!capOn() ? "" : `<tr><td>Plus, ${PLUS_PRICE_LABEL}</td><td>Unlimited applied c
 `}<tr><td>Pro, ${PRO_PRICE_LABEL}</td><td>${(capOn() ? "Unlimited applied changes" : "The same")}, on up to ${PRO_ACCOUNTS} Google Ads accounts. Cancel any time.</td></tr>
 <tr><td>Agency, ${AGENCY_PRICE_LABEL}</td><td>${(capOn() ? "Unlimited applied changes" : "The same")}, on up to ${AGENCY_ACCOUNTS} Google Ads accounts. Cancel any time; switching from Pro is prorated.</td></tr>${agency75On() ? `
 <tr><td>Agency 75, ${AGENCY75_PRICE_LABEL}</td><td>${(capOn() ? "Unlimited applied changes" : "The same")}, on up to ${AGENCY75_ACCOUNTS} Google Ads accounts. Cancel any time; switching from Agency is prorated.</td></tr>` : ""}</table>
+<p>Pro includes ${PRO_LOGINS} logins, Agency${agency75On() ? " and Agency 75" : ""} ${AGENCY_LOGINS}: invite teammates by email from your <a href="/account">account page</a>. Each person connects with their own Google account and
+sees only what Google lets them open. The plan's account limit is shared, and an account two of you use counts once.</p>
 <p>An account counts when you use Camberstack on it; it stops counting ${ACCOUNT_WINDOW_DAYS} days after its last use. Manager (MCC) accounts and the demo don't count.
 Using one more account than your plan covers returns a <code>plan_limit</code> error listing the accounts in use, when one frees up, and, on Free,
 a personal upgrade link valid for 7 days.${changeCap() ? ` On Free, applying a proposal once ${changeCap()} have been applied in the last ${ACCOUNT_WINDOW_DAYS} days
@@ -1751,6 +1753,7 @@ Humans at Camberstack do not read your Google data unless you ask us to for supp
 <tr><td>Merchant Center product changes you approve: the values you set for a product, and for products you create through Camberstack, their details (such as title, price and link)</td><td>Google can't return these, so we keep them to show what's in place and to undo a change</td><td>You remove the change or the product, ask us to delete them, or two years without use (not while on a paid plan)</td></tr>
 <tr><td>Feedback you send from camberstack.io/feedback, or through your AI app with <code>send_feedback</code>: your message, what it's about, and your Google email. Your AI app sends only the message you approve, not your conversation</td><td>Read it and reply to you</td><td>You ask us to delete it</td></tr>
 <tr><td>When and how your connection to Google ended (you disconnected, Google stopped accepting it, or six months without use), and the reason if you choose to give one</td><td>Tell you when Camberstack has lost access, and learn why people leave</td><td>The same as your email and account ID</td></tr>
+<tr><td>If you share a plan: who invited whom, the email address invited, and when the person joined or left. You and the plan's owner see each other's email address, how many accounts the plan has in use and when one frees up, never which accounts only the other has used</td><td>Let several people use one plan</td><td>The invited address, 90 days after the invitation or sharing ends; the rest, the same as your email and account ID</td></tr>
 <tr><td>A sign-in session for the feedback page (a cookie; we store only its hash)</td><td>Know who a message is from, so we can reply and keep spam out</td><td>1 day, or until you sign out</td></tr>
 <tr><td>A usage log: which tool ran, for which Google Ads account ID, when, how long it took and any error message. For a custom Google Ads or Merchant Center query, which fields and resources it asked for, with every value in it (names, keywords, IDs, dates) removed. Never the tool's other inputs, or any results</td><td>Find and fix failures, see which features are used, and count how many Google Ads accounts you use for your plan</td><td>You ask us to delete it, or two years without use (not while on a paid plan)</td></tr>
 </table>

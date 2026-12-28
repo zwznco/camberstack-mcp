@@ -11,6 +11,7 @@ import type { GoogleCreds } from "./google.js";
 import type { UserSession } from "./session.js";
 import { SignIn } from "./signin.js";
 import { appPage, cmd, COPY_JS, esc, infoPage, TEAM_LINE } from "./pages.js";
+import { invitesFor, mountTeams, teamSection } from "./teams.js";
 import { DEMO_CID } from "./demo.js";
 import { GA_TARGET } from "./ga4-changes.js";
 import { SC_TARGET } from "./search-console-changes.js";
@@ -23,6 +24,9 @@ interface AccountDeps {
   baseUrl: string;
   fetch?: typeof fetch;
   session: (userId: string, o?: { seen?: boolean }) => UserSession;
+  /** Sends team invitations (teams.ts); unset (dev) = logged only. */
+  mail?: { apiKey: string; from: string; replyTo: string };
+  mailFetch?: typeof fetch;
   /** The optional "What made you disconnect?" form shown once they have (disconnects.ts). */
   whyDisconnect?: (userId: string) => string;
   /** The admin site's origin: where ending a "Log in as user" session returns to. */
@@ -90,6 +94,8 @@ export function mountAccount(app: Express, d: AccountDeps): SignIn {
     res.setHeader("X-Robots-Tag", "noindex, nofollow");
     next();
   });
+
+  mountTeams(app, { db: d.db, baseUrl: d.baseUrl, mail: d.mail, mailFetch: d.mailFetch, signedIn, page });
 
   app.get("/account/login", (req, res) => {
     if (!d.google.clientId) { res.status(503).type("html").send(page("Sign-in unavailable", "<p>Google sign-in is not configured.</p>")); return; }
@@ -207,12 +213,12 @@ ${d.whyDisconnect?.(u.id) ?? ""}`));
 
     const planCard = plan.plan !== "free"
       ? `<div class="card"><p class="label">Plan</p><p class="big">${planLabel(plan.plan)}${"complimentary" in plan ? ` <span class="chip">complimentary</span>` : ""}</p>
-<p class="muted">${plan.plan === "plus" ? "Unlimited applied changes. " : ""}${plan.accounts_in_use.length} of ${plan.accounts_included} Google Ads account${plan.accounts_included === 1 ? "" : "s"} in use (last ${ACCOUNT_WINDOW_DAYS} days).${"complimentary" in plan ? " No subscription on this account, so nothing to manage or cancel." : ""}</p>
+<p class="muted">${plan.plan === "plus" ? "Unlimited applied changes. " : ""}${plan.accounts_in_use.length + (plan.accounts_used_only_by_teammates ?? 0)} of ${plan.accounts_included} Google Ads account${plan.accounts_included === 1 ? "" : "s"} in use (last ${ACCOUNT_WINDOW_DAYS} days).${"complimentary" in plan ? " No subscription on this account, so nothing to manage or cancel." : ""}</p>
 ${!by && "manage_billing" in plan && plan.manage_billing ? `<a class="btn" href="${esc(plan.manage_billing)}">Manage billing</a>` : ""}
 ${!by && "pro_upgrade_url" in plan && plan.pro_upgrade_url ? `<a class="btn" href="${esc(plan.pro_upgrade_url)}">Switch to Pro · ${PRO_PRICE_LABEL}</a>` : ""}
 ${!by && "agency_upgrade_url" in plan && plan.agency_upgrade_url ? `<a class="btn" href="${esc(plan.agency_upgrade_url)}">Switch to Agency · ${AGENCY_PRICE_LABEL}</a>` : ""}
 ${!by && "agency75_upgrade_url" in plan && plan.agency75_upgrade_url ? `<a class="btn" href="${esc(plan.agency75_upgrade_url)}">Switch to Agency 75 · ${AGENCY75_PRICE_LABEL}</a>` : ""}
-${TEAM_LINE}</div>`
+${plan.plan === "plus" ? TEAM_LINE : ""}</div>`
       : (() => {
         const used = plan.accounts_in_use;
         return `<div class="card"><p class="label">Plan</p><p class="big">Free</p>
@@ -228,6 +234,8 @@ ${!by && "agency75_upgrade_url" in plan && plan.agency75_upgrade_url ? `<a class
 ${TEAM_LINE}</div>`;
       })();
 
+    // An open invitation goes first: below the upgrade buttons, someone could pay for the plan they were invited to.
+    const team = teamSection(d.db, u, Boolean(by)), invited = plan.plan === "free" && invitesFor(d.db, u.email).length > 0;
     const connCard = `<div class="card"><p class="label">Connection</p>
 <p class="big" style="font-size:20px"><span class="dot${u.enc_refresh ? " ok" : ""}"></span>${u.enc_refresh ? "Connected to Google Ads" : "Disconnected"}</p>
 ${apps.length ? `<div class="chips">${apps.map((a) => `<span class="chip">${esc(a.name)}</span>`).join("")}</div>` : ""}
@@ -271,7 +279,9 @@ ${canUndo ? `<div class="change-foot"><span>To reverse it, paste this into your 
     res.type("html").send(shell("Your account", `<div class="acct">
 ${banner}
 <div class="acct-head"><h1>Your account</h1><form method="post" action="/account/logout" class="who muted">${esc(u.email)} · <button class="linkish">Sign out</button></form></div>
+${invited ? team : ""}
 <div class="grid">${planCard}${connCard}</div>
+${invited ? "" : team}
 <h2 id="changes">Changes</h2>
 ${all.length ? rangeBar : ""}
 ${!all.length ? `<div class="card"><p class="muted">No changes yet. Ask your AI about your Google Ads account to start.</p></div>`

@@ -11,7 +11,8 @@ import { reachDays } from "./reach.js";
 import { GA_TARGET, PUBLIC_GA_CHANGES, PublicGaChangeSchema, gaSetup } from "./ga4-changes.js";
 import { PUBLIC_SC_CHANGES, SC_TARGET, ScChangeSchema } from "./search-console-changes.js";
 import { FEEDBACK_KINDS, type FeedbackKind } from "./feedback.js";
-import { ACCOUNT_WINDOW_DAYS, DAILY_LIMIT_PREFIX, AGENCY_ACCOUNTS, AGENCY75_ACCOUNTS, PLUS_TOOLS, agency75On, PRO_ACCOUNTS, PlanLimitError, SwitchNotice, type Service } from "./plans.js";
+import { ACCOUNT_CHOICE_PREFIX, ACCOUNT_WINDOW_DAYS, DAILY_LIMIT_PREFIX, AGENCY_ACCOUNTS, AGENCY75_ACCOUNTS, PLUS_TOOLS, agency75On, PRO_ACCOUNTS, PlanLimitError, SwitchNotice, type Service } from "./plans.js";
+import { MEMBER_LIMIT_NOTE } from "./teams.js";
 import { DEMO_SITE } from "./demo.js";
 import { isDemo, type Account, type ScWindowOpts, type UserSession } from "./session.js";
 import { isUnexpected, reportError } from "./sentry.js";
@@ -23,7 +24,7 @@ import { adsReport, campaignDetails, conversionTracking, keywordsReport, searchT
 import { nextStep } from "./unreadable.js";
 
 const SERVER_NAME = "camberstack";
-export const SERVER_VERSION = "0.61.3";
+export const SERVER_VERSION = "0.62.0";
 
 const INSTRUCTIONS = `Camberstack connects the user's Google Ads account.
 Start with list_accounts. With several accounts (an agency's clients, or several brands), accounts_health checks every one at once for what needs attention, without using any of the plan's accounts. Answer the user's questions with account_overview, campaign_details, conversion_tracking, search_terms_report, ads_report and keywords_report; performance_trend (Plus and above) for what changed lately and why; run_gaql (read-only) for anything they don't cover. To change something: propose_changes → show the user the summary and ask for approval → apply_changes.
@@ -168,6 +169,9 @@ function fail(e: unknown) {
   return { content: [{ type: "text" as const, text: `Error: ${(e as Error).message}${detail}` }], isError: true };
 }
 
+/** Tools whose answer says which accounts the plan has in use, in our words (session.ts hideTeammates). */
+const OWN_TEXT = new Set(["billing", "list_accounts", "switch_account", "choose_account"]);
+
 interface ToolCall {
   tool: string;
   customerId: string | null;
@@ -273,6 +277,12 @@ export function buildServer(session: () => UserSession, log: (c: ToolCall) => vo
           if (isUnexpected(e)) reportError(e, name);
         }
       }
+      // Not the account choice notice: it lists what Google says this login can reach.
+      if ((notice || previewText || OWN_TEXT.has(name)) && !notice?.startsWith(ACCOUNT_CHOICE_PREFIX)) {
+        try {
+          out.content[0]!.text = session().hideTeammates(out.content[0]!.text, name, typeof cid === "string" ? cid.replace(/-/g, "") : null);
+        } catch { /* a guard must never break a tool */ }
+      }
       try {
         log({
           // A notice logs as ok but with no account, since none was used (session.ts usage); its text stays in error.
@@ -332,10 +342,10 @@ export function buildServer(session: () => UserSession, log: (c: ToolCall) => vo
     return {
       accounts: st.full ? accounts.map((a) => counted(a) ? { ...a, plan_status: status(a.customerId) } : a) : accounts,
       ...(st.full && accounts.some((a) => counted(a) && !st.active.includes(a.customerId)) ? { plan: {
-        plan: s.planName, accounts_included: s.accountLimit, active_accounts: st.active,
+        plan: s.planName, accounts_included: s.accountLimit, active_accounts: st.shown.active,
         read_only_preview: `account_overview on a locked account gives a read-only look without taking it, once per account every ${ACCOUNT_WINDOW_DAYS} days`,
-        switching: `None: this plan's accounts are taken. Another opens on ${st.opensOn} if ${st.active.at(-1)} isn't used again before then`
-            + (s.chatgpt || s.planName === "agency75" ? "." : s.planName === "agency" ? (agency75On() ? ", or on Agency 75, which covers more (the billing tool has the switch link)." : ".")
+        switching: `None: this plan's accounts are taken. Another opens on ${st.opensOn} if ${st.shown.oldest} isn't used again before then`
+            + (st.team?.role === "member" ? `. ${MEMBER_LIMIT_NOTE}` : s.chatgpt || s.planName === "agency75" ? "." : s.planName === "agency" ? (agency75On() ? ", or on Agency 75, which covers more (the billing tool has the switch link)." : ".")
               : s.planName === "plus" ? ", or on Pro or Agency, which cover more (the billing tool has the switch link)."
               : s.isPro ? ", or on Agency, which covers more (the billing tool has the switch link)."
               : ", or on Pro or Agency, which cover more (the billing tool has the upgrade links)."),
@@ -343,7 +353,7 @@ export function buildServer(session: () => UserSession, log: (c: ToolCall) => vo
       // Before the limit, the first accounts any tool touches become the plan's, unasked: a Free user with 5 accounts was
       // given whichever the AI overviewed first (2026-10-23). With more accounts than the plan has room for, ask first.
       ...(!st.full && accounts.filter((a) => counted(a) && !st.used.includes(a.customerId)).length > s.accountLimit - st.used.length ? { plan: {
-        plan: s.planName, accounts_included: s.accountLimit, active_accounts: st.active,
+        plan: s.planName, accounts_included: s.accountLimit, active_accounts: st.shown.active,
         choosing: `${s.afterPaidNote()}This plan covers ${s.accountLimit} Google Ads account${s.accountLimit === 1 ? "" : "s"} at a time, and the first `
           + `${s.accountLimit === 1 ? "account" : "accounts"} a tool is used on become${s.accountLimit === 1 ? "s" : ""} the plan's `
           + `(after that, no switching until one has gone ${ACCOUNT_WINDOW_DAYS} days unused). This login has more, so ask the user which to work on before `
@@ -931,13 +941,13 @@ export function buildServer(session: () => UserSession, log: (c: ToolCall) => vo
     if (id.startsWith("mc:")) {
       if (!(await s.merchant.accounts()).some((a) => a.account_id === id.slice(3)))
         throw new Error(`${id.slice(3)} isn't a Merchant Center account this login can reach (merchant_accounts shows the ones it can). Nothing was taken.`);
-      return { [picked]: id, active_merchant_center_accounts: s.planState(new Set(), "mc").active.map((c) => c.slice(3)) };
+      return { [picked]: id, active_merchant_center_accounts: s.planState(new Set(), "mc").shown.active.map((c) => c.slice(3)) };
     }
     // Throwing logs the call as failed, which takes nothing: never take a plan slot for an account the login can't use.
     const reaches = (list: Account[]) => list.some((a) => a.customerId === id);
     if (!reaches(await s.accounts()) && !reaches(await s.accounts({ fresh: true })))
       throw new Error(`${id} isn't a Google Ads account this login can reach (list_accounts shows the ones it can). Nothing was taken.`);
-    return { [picked]: id, active_accounts: s.planState(new Set()).active };
+    return { [picked]: id, active_accounts: s.planState(new Set()).shown.active };
   });
 
   tool("billing", {

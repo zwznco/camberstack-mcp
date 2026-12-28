@@ -676,3 +676,18 @@ describe("welcome (transactional)", () => {
     expect(sent.map((m) => m.subject)).toEqual(["Welcome to Camberstack", "You're on Camberstack Pro"]);
   });
 });
+
+describe("limit_reached after a shared plan (teams.ts)", () => {
+  it("ignores a stop from the shared plan they've left, and still answers one on Free", () => {
+    const { db, lc, user } = setup();
+    user("m", "m@example.com", 40);
+    const stop = (ago: number) => db.prepare("INSERT INTO tool_calls (at, user_id, tool, ok, error, ms, bytes) VALUES (?, 'm', 'account_overview', 1, ?, 1, 1)")
+      .run(now() - ago, `Plan limit: Camberstack has been used on 5 Google Ads accounts in the last 30 days; Pro covers 5 at a time. Another opens on 2026-11-01, if x`);
+    stop(3 * 3600);
+    db.prepare("INSERT INTO team_members (owner_id, email, member_id, invited_at, joined_at, ended_at, ended_why) VALUES ('o', '', 'm', 1, 1, ?, 'removed')").run(now() - 7000);
+    const due = () => lc.due().filter((d) => d.kind === "limit_reached").length;
+    expect(due()).toBe(0);
+    stop(3700);
+    expect(due()).toBe(1);
+  });
+});

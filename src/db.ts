@@ -284,6 +284,32 @@ CREATE TABLE IF NOT EXISTS account_previews (
   kind         TEXT              -- choosing (before the first pick) | locked (on a full plan)
 );
 CREATE INDEX IF NOT EXISTS account_previews_user ON account_previews(user_id, customer_id);
+
+-- Logins sharing one plan (teams.ts): invited by email, joined once joined_at is set, over once ended_at is.
+CREATE TABLE IF NOT EXISTS team_members (
+  id          INTEGER PRIMARY KEY,
+  owner_id    TEXT NOT NULL,     -- whose subscription it is
+  email       TEXT NOT NULL,     -- invited address, lower case; erased 90 days after ended_at
+  member_id   TEXT,              -- the user who joined
+  invited_at  INTEGER NOT NULL,
+  joined_at   INTEGER,
+  ended_at    INTEGER,
+  ended_why   TEXT               -- teams.ts TeamEnd
+);
+CREATE INDEX IF NOT EXISTS team_members_owner ON team_members(owner_id);
+CREATE UNIQUE INDEX IF NOT EXISTS team_members_member ON team_members(member_id) WHERE ended_at IS NULL AND member_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS team_members_invite ON team_members(owner_id, email) WHERE ended_at IS NULL;
+
+-- What happened on shared plans (teams.ts logTeam): ids and codes only, never an address or a Google account.
+CREATE TABLE IF NOT EXISTS team_events (
+  id        INTEGER PRIMARY KEY,
+  at        INTEGER NOT NULL,
+  owner_id  TEXT,
+  user_id   TEXT,               -- the member, or whoever acted
+  kind      TEXT NOT NULL,      -- invited | joined | ended | plan | refused | mail_failed | check | leak
+  detail    TEXT                -- ended: TeamEnd; plan: <from>><to>; refused: the action and why; check, leak: what was found
+);
+CREATE INDEX IF NOT EXISTS team_events_kind ON team_events(kind, at);
 `;
 
 export function openDb(dataDir: string): DB {

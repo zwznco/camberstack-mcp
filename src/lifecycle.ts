@@ -38,7 +38,10 @@
  *                  it can't reach their account until they do, and how. Never to someone who disconnected themselves. In their
  *                  daytime, not held by GAP_DAYS (nothing works until they act), at most once per ACCESS_LOST_EVERY. It holds
  *                  the others back. Added 2026-12-26: a user with 1,535 calls lost access and nothing told them outside the app
- * The five before access_lost are transactional: sent within a minute (transactional(), every minute), not held for the morning.
+ *   team_ended:<membership>  a teammate's shared plan (teams.ts) ended for them: the owner removed them, or their plan ended or got
+ *                  smaller → they're on Free, what that covers. Never says why, which is the owner's business. Not to someone who left
+ *   team_smaller:<event>  the owner moved to a smaller plan and they're still on it → what it covers now
+ * The two team emails and the five before access_lost are transactional: sent within a minute (transactional(), every minute), not held for the morning.
  * The three upgrade emails (limit_reached, paid_limit, change_limit) answer a stop, so they go when the session ends: QUIET
  * after the user's last tool call, in their daytime (DAY_HOURS), within a run (every RUN_EVERY). Held for the next morning
  * they arrived up to a day late and read as out of sync (operator, 2026-11-24). first_steps and check_in are nudges, not
@@ -141,7 +144,7 @@ function localHour(at: Date, tz: string | null | undefined): number {
   const fmt = (zone: string) => Number(new Intl.DateTimeFormat("en-US", { timeZone: zone, hour: "numeric", hourCycle: "h23" }).format(at));
   try { return fmt(tz || FALLBACK_TZ); } catch { return fmt(FALLBACK_TZ); }
 }
-type Kind = "first_steps" | "limit_reached" | "paid_limit" | "change_limit" | "check_in" | "agency_quiet" | "welcome" | "pro_welcome" | "cancel_feedback" | `plan_switch:${string}` | `payment_failed:${number}` | `plan_lapsed:${number}` | `access_lost:${number}`;
+type Kind = "first_steps" | "limit_reached" | "paid_limit" | "change_limit" | "check_in" | "agency_quiet" | "welcome" | "pro_welcome" | "cancel_feedback" | `plan_switch:${string}` | `payment_failed:${number}` | `plan_lapsed:${number}` | `access_lost:${number}` | `team_ended:${number}` | `team_smaller:${number}`;
 /** access_lost waits a day (most reconnect at once), and isn't sent once the loss is a week old. */
 const ACCESS_LOST = { after: DAY, within: 7 * DAY };
 const ACCESS_LOST_EVERY = 30 * DAY;
@@ -221,7 +224,9 @@ export class Lifecycle {
       .all(`${prefix}%`, t - 31 * DAY, t - settle, t - settle) as ({ id: string; email: string; time_zone: string | null; last: number; error: string } & R)[];
     const notMerchant = `
         AND coalesce(c.customer_id, '') NOT LIKE 'mc:%' AND c.error NOT LIKE '%Merchant Center account%'`;
-    const limit = lastStops<object>(PLAN_LIMIT_PREFIX, { on: notMerchant,
+    // Not a stop on a shared plan they have since left (teams.ts): it was that plan's limit.
+    const limit = lastStops<object>(PLAN_LIMIT_PREFIX, { on: `${notMerchant}
+        AND c.at > coalesce((SELECT max(m.ended_at) FROM team_members m WHERE m.member_id = u.id), 0)`,
       where: `${eligible} AND ${notSent("limit_reached")} AND ${notSent("switch_wanted")} AND ${notSent("change_limit")}` });
     // Stopped by the change cap (session.ts checkChangeCap), the last stop an hour to 30 days ago. Always on request: the
     // user approved the change that was stopped. `error` is the latest stop's, which names the date the next change opens.
@@ -379,7 +384,20 @@ export class Lifecycle {
         AND NOT EXISTS (SELECT 1 FROM email_log s WHERE s.user_id = u.id AND s.kind = 'plan_lapsed:' || e.at)`)
       .all(now() - DAY) as { id: string; email: string; plan: string; at: number }[])
       .filter((u) => !this.d.internalEmails.has(u.email.toLowerCase()));
-    return await this.deliver(failed.map((u) => ({ ...u, kind: `payment_failed:${u.at}` as const, days: 0 })),
+    const teamEnded = (this.d.db.prepare(`SELECT u.id, u.email, m.id row FROM team_members m JOIN users u ON u.id = m.member_id
+      WHERE m.ended_at >= ? AND m.ended_why IN ('removed', 'plan_ended') AND u.plan = 'free' AND u.email_opt_out = 0
+        AND NOT EXISTS (SELECT 1 FROM email_log s WHERE s.user_id = u.id AND s.kind = 'team_ended:' || m.id)`)
+      .all(now() - DAY) as { id: string; email: string; row: number }[])
+      .filter((u) => !this.d.internalEmails.has(u.email.toLowerCase()));
+    const teamSmaller = (this.d.db.prepare(`SELECT u.id, u.email, u.plan, e.id row, e.detail FROM team_events e JOIN users u ON u.id = e.user_id
+      JOIN team_members m ON m.member_id = u.id AND m.ended_at IS NULL
+      WHERE e.kind = 'plan' AND e.at >= ? AND e.detail LIKE '%>' || u.plan AND u.email_opt_out = 0
+        AND NOT EXISTS (SELECT 1 FROM email_log s WHERE s.user_id = u.id AND s.kind = 'team_smaller:' || e.id)`)
+      .all(now() - DAY) as { id: string; email: string; plan: string; row: number; detail: string }[])
+      .filter((u) => planAccounts(u.detail.split(">")[0]!) > planAccounts(u.plan) && !this.d.internalEmails.has(u.email.toLowerCase()));
+    return await this.deliver(teamEnded.map((u) => ({ ...u, kind: `team_ended:${u.row}` as const, days: 0 })), () => teamEndedEmail(this.d.baseUrl))
+      + await this.deliver(teamSmaller.map((u) => ({ ...u, kind: `team_smaller:${u.row}` as const, days: 0 })), (u) => teamSmallerEmail(this.d.baseUrl, u.plan))
+      + await this.deliver(failed.map((u) => ({ ...u, kind: `payment_failed:${u.at}` as const, days: 0 })),
         (u) => paymentFailed(this.d.baseUrl, u.plan, this.d.billingLink?.(u.id) ?? null))
       + await this.deliver(lapsed.map((u) => ({ ...u, kind: `plan_lapsed:${u.at}` as const, days: 0 })),
         (u) => planLapsed(this.d.baseUrl, u.plan, this.resubscribeLink(u.id, u.plan)))
@@ -900,6 +918,19 @@ Camberstack`,
 }
 
 /** plan_lapsed: every retry failed and the plan ended. What Free covers, and the way back; no discount, no pitch. */
+/** Hi, paragraphs, sign-off: the team emails, which name neither the owner nor the reason. */
+function teamNote(subject: string, paras: string[], link: string) {
+  return { subject, text: ["Hi,", ...paras, link, "Questions? Just reply. I read every email.", "Adam\nCamberstack"].join("\n\n"),
+    html: wrap(p("Hi,") + paras.map((x) => p(x)).join("") + p(`<a href="${link}">Your account</a>`) + p("Questions? Just reply. I read every email.") + p("Adam<br>Camberstack")) };
+}
+const teamEndedEmail = (base: string) => teamNote("You're no longer on a shared Camberstack plan", [
+  "The Camberstack plan you shared no longer includes your login, so you're on the Free plan now.",
+  `Free covers 1 Google Ads account and ${freeChanges()}. If you worked on more than one account, your AI will ask which to keep.`,
+  "Your Google connection and change history are still there, and nothing in your Google Ads account changed. To get back on the shared plan, ask its owner for a new invitation. Your account page also has plans of your own."], `${base}/account`);
+const teamSmallerEmail = (base: string, plan: string) => teamNote("Your shared Camberstack plan changed", [
+  `The Camberstack plan you share is now ${planLabel(plan)}. It covers up to ${planAccounts(plan)} Google Ads accounts at a time, shared by everyone on it.`,
+  `The accounts used most recently stay open. Another opens once one has gone ${ACCOUNT_WINDOW_DAYS} days unused. Nothing in your Google Ads account changed.`], `${base}/account`);
+
 function planLapsed(base: string, plan: string, link: string | null) {
   const name = planLabel(plan), url = link ?? `${base}/account`;
   const what = `Your Camberstack ${name} plan has ended because the renewal payment didn't go through. You're on the Free plan now.`;

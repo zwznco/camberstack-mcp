@@ -63,6 +63,9 @@ export async function retain(d: RetentionDeps, t = now()): Promise<{ grants: num
     d.db.prepare("DELETE FROM error_alerts WHERE substr(k, 1, ?) = ?").run(id.length + 1, `${id}|`);
     d.db.prepare("DELETE FROM web_sessions WHERE subject = ?").run(id);
     d.db.prepare("UPDATE feedback SET user_id = NULL WHERE user_id = ?").run(id);
+    // Keyed by owner_id and member_id, so userTables doesn't see it; and invitations to their address.
+    d.db.prepare("DELETE FROM team_members WHERE owner_id = ? OR member_id = ? OR email = (SELECT lower(email) FROM users WHERE id = ?)").run(id, id, id);
+    d.db.prepare("DELETE FROM team_events WHERE owner_id = ?").run(id);  // user_id rows go with userTables
     d.db.prepare("DELETE FROM users WHERE id = ?").run(id);
   });
   for (const u of gone) { del(u.id); clearGoogleCache(u.id); }

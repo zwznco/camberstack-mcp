@@ -546,7 +546,8 @@ ${card("Account", `<dl>
 <dt>Came from</dt><dd>${u.came_from ? esc(u.came_from) : `<span class="dim">unknown</span>`}</dd>
 <dt>Time zone</dt><dd>${esc(u.time_zone ?? "—")}</dd>
 <dt>Stripe</dt><dd>${stripe}${u.stripe_sub ? ` <code class="dim">${esc(u.stripe_sub)}</code>` : ""}</dd>
-<dt>Emails</dt><dd>${u.email_opt_out ? `<span class="bad">unsubscribed</span>` : "subscribed"}</dd>
+${x.team ? `<dt>Team</dt><dd>${esc(x.team)}</dd>
+` : ""}<dt>Emails</dt><dd>${u.email_opt_out ? `<span class="bad">unsubscribed</span>` : "subscribed"}</dd>
 <dt>User id</dt><dd><code>${esc(u.id)}</code></dd>
 </dl>
 <form method="post" action="/users/${encodeURIComponent(u.id)}/login-as" target="_blank"><button>Log in as user ↗</button></form>`)}

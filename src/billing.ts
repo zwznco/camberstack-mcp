@@ -14,6 +14,7 @@ import type { DB, UserRow } from "./db.js";
 import { now } from "./db.js";
 import { safeEqual, sign } from "./crypto.js";
 import { esc } from "./pages.js";
+import { reconcileTeams } from "./teams.js";
 import { isPaid, payingSql, planAccounts, planLabel, type Plan } from "./plans.js";
 
 const LINK_TTL = 7 * 86400;
@@ -205,6 +206,11 @@ export class Billing {
     if (t && sub.status === "active" && end && end > t + 86400) this.recordPaid(userId, plan, subId);
   }
 
+  /** Members follow their owner's plan (teams.ts). A failure there must not break a payment or the sweep, which retries hourly. */
+  private syncTeams(): void {
+    try { reconcileTeams(this.d.db); } catch (e) { console.error(`billing: teams: ${(e as Error).message}`); }
+  }
+
   /** Apply a completed Checkout Session, on the plan its live subscription pays for. Idempotent; returns the user it upgraded. */
   private settle(session: any, sub: any): string | null {
     if (session?.status !== "complete" || session?.metadata?.app !== APP || !session.client_reference_id) return null;
@@ -219,7 +225,7 @@ export class Billing {
     }
     // Settling repeats (the sweep, a reload of /upgraded): one paid event per subscription, its id in src.
     if (r.changes && !trial && session.subscription) this.recordPaid(session.client_reference_id, this.planOf(sub), String(session.subscription));
-    if (r.changes) this.savePeriod(session.client_reference_id, sub);
+    if (r.changes) { this.savePeriod(session.client_reference_id, sub); this.syncTeams(); }
     return r.changes ? session.client_reference_id : null;
   }
 
@@ -284,6 +290,7 @@ export class Billing {
       if (plan !== "free") { this.savePeriod(p.id, sub); this.convertTrial(p.id, plan, p.stripe_sub, sub); await this.trackPastDue(p.id, plan, sub); }
       await this.countMonths(p.id, p.stripe_customer, sub);
     }
+    this.syncTeams();
     // Subscriptions that had ended before months were counted: once each.
     const ended = this.d.db.prepare("SELECT id, stripe_customer FROM users WHERE plan = 'free' AND paid_ended_at IS NOT NULL AND paid_months IS NULL")
       .all() as { id: string; stripe_customer: string | null }[];
@@ -324,7 +331,8 @@ export class Billing {
       const name = planLabel(want);
       if (u.plan === want) return send(res, 200, `Already on ${name}`, `<p>${esc(u.email)} is already on Camberstack ${name}. Go back to your AI assistant and carry on.</p>`);
       // Already paying for the other plan: a second subscription would bill twice, so switch in Stripe's billing portal.
-      if (isPaid(u.plan) && u.stripe_customer) {
+      // stripe_sub too: someone on a teammate's plan (teams.ts) may be an old customer with nothing to switch.
+      if (isPaid(u.plan) && u.stripe_customer && u.stripe_sub) {
         try {
           return res.redirect(303, await this.portalUrl(u.stripe_customer));
         } catch (e) {
