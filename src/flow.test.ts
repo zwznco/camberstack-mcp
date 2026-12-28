@@ -2682,10 +2682,21 @@ describe("OAuth + MCP end to end", () => {
       // Stopped by the cap before, nothing left in the window: no longer capped, so not listed (operator, 2026-12-28).
       db.prepare("INSERT INTO users (id, google_sub, email, plan, created_at) VALUES ('rolled', 'g-rolled', 'rolled-off@example.com', 'free', ?)").run(was.created_at);
       db.prepare("INSERT INTO tool_calls (at, user_id, tool, ok, error, ms, bytes) VALUES (?, 'rolled', 'apply_changes', 1, 'Change limit: nothing was applied.', 5, 10)").run(Math.floor(Date.now() / 1000) - 86400);
+      // At the cap and emailed: the table shows the day the email went.
+      db.prepare("INSERT INTO users (id, google_sub, email, plan, created_at) VALUES ('capped', 'g-capped', 'capped@example.com', 'free', ?)").run(was.created_at);
+      db.prepare(`INSERT INTO proposals (id, user_id, customer_id, changes, summary, status, created_at, applied_at) VALUES ('p-capped', 'capped', '1112223333', ?, 's', 'applied', ?, ?)`)
+        .run(JSON.stringify(Array(10).fill({ type: "pause_campaign" })), Math.floor(Date.now() / 1000) - 60, Math.floor(Date.now() / 1000) - 60);
+      const mailedAt = Math.floor(Date.now() / 1000) - 30;
+      db.prepare("INSERT INTO email_log (user_id, kind, sent_at) VALUES ('capped', 'change_limit', ?)").run(mailedAt);
       const capHtml = await (await fetch(`${admin}/cap`, { headers: { cookie } })).text();
       expect(capHtml).toContain("At cap");
       expect(capHtml).toContain("At the cap");
       expect(capHtml).not.toContain("rolled-off@example.com");
+      expect(capHtml).toContain("capped@example.com");
+      expect(capHtml).toContain(` UTC">${new Date(mailedAt * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}</span></td>`);
+      db.prepare("DELETE FROM email_log WHERE user_id = 'capped'").run();
+      db.prepare("DELETE FROM proposals WHERE user_id = 'capped'").run();
+      db.prepare("DELETE FROM users WHERE id = 'capped'").run();
       db.prepare("DELETE FROM tool_calls WHERE user_id = 'rolled'").run();
       db.prepare("DELETE FROM users WHERE id = 'rolled'").run();
       expect(capHtml).toContain("Counting");

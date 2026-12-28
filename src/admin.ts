@@ -613,9 +613,9 @@ function capPage(v: View): string {
     `${userLink(v, r.id, r.email)}${r.chatgpt ? ` <span class="chip">GPT</span>` : ""}`,
     `${num(r.used)}<span class="dim">/${cap}</span>`, ends(r.windowEnds),
     r.stops ? `<span title="last ${r.lastStop ? date(r.lastStop) : ""} UTC">${bad(r.stops)}</span>` : `<span class="n dim">0</span>`,
-    r.emailed ? `<span title="${date(r.emailed)} UTC">✓</span>` : `<span class="dim">—</span>`];
-  const cols: (string | [string, "r"])[] = ["user", ["used", "r"], "opens", ["stops", "r"], "mail"];
-  // Counting: not at the cap now, so last seen replaces the stops and mail columns.
+    r.emailed ? `<span title="${date(r.emailed)} UTC">${new Date(r.emailed * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}</span>` : `<span class="dim">—</span>`];
+  const cols: (string | [string, "r"])[] = ["user", ["used", "r"], "opens", ["stops", "r"], "emailed"];
+  // Counting: not at the cap now, so last seen replaces the stops and emailed columns.
   const counting = (r: (typeof rows)[number]) => [...line(r).slice(0, 3), when(r.lastSeen)];
   return `<div class="stats">
 ${stat("At cap", num(at.length))}
