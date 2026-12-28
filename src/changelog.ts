@@ -6,6 +6,7 @@
 export interface Release { version: string; date: string; summary: string; items?: string[] }
 
 export const CHANGELOG: Release[] = [
+  { version: "0.62.1", date: "2026-12-28", summary: "Disconnecting Camberstack now tells you if you still have a paid plan, when it renews and how to cancel it. Disconnecting only removes our access to Google; it never canceled a plan, and nothing said so." },
   { version: "0.62.0", date: "2026-12-28", summary: "Share one plan with your team. Pro now includes 2 logins, and Agency and Agency 75 include 5, at the same price: invite teammates by email from your account page. Each person keeps their own Google sign-in and sees only what Google lets them open. You share the plan's account limit, and an account two of you use counts once. If the shared plan ends, gets smaller or no longer includes you, we email you what changes." },
   { version: "0.61.3", date: "2026-12-28", summary: "Working as a team? The plans page and your account page now say how to ask about sharing one plan: email us. Outside ChatGPT, your AI can tell you too when you ask about your plan. Today each person still needs their own plan." },
   { version: "0.61.2", date: "2026-12-22", summary: "Asking where your ads showed by country is more reliable. When your AI asked Google Ads for countries under the wrong name, our error sent it to a report that couldn't answer either; it now names the one that does." },

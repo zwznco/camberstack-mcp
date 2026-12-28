@@ -13,7 +13,7 @@ import {
   AdsApiError, AdsClient, NotConnectedError, NotGrantedError, SEARCH_CONSOLE_SCOPE, SearchConsoleClient, micros, refreshGoogleToken, revokeGoogleToken,
   type GoogleCreds, type GrantKind, type SearchAnalyticsRequest, type SearchAnalyticsRow, type UrlInspection,
 } from "./google.js";
-import { AGENCY_LOGINS, PRO_LOGINS, ACCOUNT_CHOICE_PREFIX, ACCOUNT_WINDOW_DAYS, CHANGE_LIMIT_PREFIX, DAILY_LIMIT_PREFIX, dailyAds, freeDailyAds, utcDay, FREE_TOOLS, PLUS_FEATURE_PREFIX, PLUS_TOOLS, TREND_REPORT, changeCap, changeCapFrom, freeChanges, AGENCY_PRICE_LABEL, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, PLAN_LIMIT_PREFIX, PLUS_ACCOUNTS, PLUS_PRICE_LABEL, PRO_PRICE_LABEL, SwitchNotice, accountsLabel, isPaid, poolOf, planLabel, type Plan, type Pool } from "./plans.js";
+import { AGENCY_LOGINS, PRO_LOGINS, ACCOUNT_CHOICE_PREFIX, ACCOUNT_WINDOW_DAYS, CHANGE_LIMIT_PREFIX, DAILY_LIMIT_PREFIX, dailyAds, freeDailyAds, utcDay, FREE_TOOLS, PLUS_FEATURE_PREFIX, PLUS_TOOLS, TREND_REPORT, changeCap, changeCapFrom, freeChanges, AGENCY_PRICE_LABEL, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, PLAN_LIMIT_PREFIX, PLUS_ACCOUNTS, PLUS_PRICE_LABEL, PRO_PRICE_LABEL, SwitchNotice, accountsLabel, dateLabel, isPaid, payingSql, poolOf, planLabel, type Plan, type Pool } from "./plans.js";
 import { AnalyticsClient, DEMO_PROPERTY, DemoAnalytics, routedAnalytics, type Analytics } from "./ga4.js";
 import { oneRowPerOffer, DEMO_MERCHANT, DemoMerchant, MerchantClient, OverrideStore, routedMerchant, type Merchant, type MerchantAccount } from "./merchant.js";
 import { McChangeSchema, isMcTarget, resolveMcChange, writeMc, type McChange, type McOp, type McResolved } from "./merchant-changes.js";
@@ -2607,12 +2607,26 @@ export class UserSession {
     return p;
   }
 
+  /**
+   * What disconnecting leaves running: the user's own Stripe subscription, which it doesn't touch. Null without one (Free,
+   * complimentary, on a teammate's plan). Someone disconnected with Pro still set to renew and nothing said so (2026-12-28).
+   */
+  planAfterDisconnect(): string | null {
+    const s = this.deps.db.prepare(`SELECT plan, sub_period_end ends, coalesce(sub_cancel_at_end, 0) cancel FROM users WHERE id = ? AND ${payingSql()}`)
+      .get(this.user.id) as { plan: Plan; ends: number | null; cancel: number } | undefined;
+    if (!s) return null;
+    const on = s.ends && s.ends > now() ? ` on ${dateLabel(s.ends)}` : "", name = planLabel(s.plan);
+    return s.cancel ? `Your ${name} plan is already canceled: it ends${on || " with the period you paid for"} and won't renew.`
+      : `Disconnecting doesn't cancel your ${name} plan: it's still active and renews${on || " as usual"}. To cancel it, sign in at ${this.deps.baseUrl}/account and choose Manage billing.`;
+  }
+
   /** Revoke at Google, forget the refresh token and every token we issued. Change history is kept. */
   async disconnect(how: "tool" | "account_page" = "tool") {
     if (this.user.enc_refresh) await revokeGoogleToken(decrypt(this.deps.encryptionKey, this.user.enc_refresh));
     this.forgetGoogle(how);
     this.deps.db.prepare("DELETE FROM tokens WHERE user_id = ?").run(this.user.id);
-    return { disconnected: true, note: "Google access revoked and stored credentials deleted. To delete your change history too, email adam@camberstack.io." };
+    const subscription = this.planAfterDisconnect();
+    return { disconnected: true, ...(subscription ? { subscription: `${subscription} Tell the user this.` } : {}), note: "Google access revoked and stored credentials deleted. To delete your change history too, email adam@camberstack.io." };
   }
 }
 

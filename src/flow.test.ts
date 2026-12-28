@@ -4513,3 +4513,29 @@ describe("shared plans: nothing of a teammate's reaches the other side", () => {
     }
   });
 });
+
+describe("disconnecting with a paid plan", () => {
+  it("says so before and after, on the account page", async () => {
+    const add = (id: string, plan: string, sub: string | null) => {
+      db.prepare("INSERT INTO users (id, google_sub, email, plan, stripe_customer, stripe_sub, sub_period_end, created_at) VALUES (?, ?, ?, ?, ?, ?, 4072550400, 1)").run(id, `g-${id}`, `${id}@x.example`, plan, sub && "cus_x", sub);
+      const g = db.prepare("SELECT enc_refresh FROM users WHERE email = 'owner@example.com'").get() as { enc_refresh: string };
+      db.prepare("UPDATE users SET enc_refresh = ? WHERE id = ?").run(g.enc_refresh, id);
+      db.prepare("INSERT INTO web_sessions (token_hash, kind, subject, expires_at) VALUES (?, 'acc_', ?, 4072550400)").run(createHash("sha256").update(id).digest("hex"), id);
+    };
+    add("dpay", "pro", "sub_x"); add("dfree", "free", null);
+    try {
+      for (const [id, says] of [["dpay", true], ["dfree", false]] as const) {
+        const cookie = `cs_account=${id}`;
+        const before = await (await fetch(`${base}/account`, { headers: { cookie } })).text();
+        expect(before).toContain("I want to disconnect");
+        expect(before.includes("Disconnecting doesn&#39;t cancel your Pro plan")).toBe(says);
+        const done = await fetch(`${base}/account/disconnect`, { method: "POST", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, body: "confirm=yes" });
+        const page = await done.text();
+        expect(page).toContain("access to your Google Ads account is revoked");
+        expect(page.includes("still active and renews on January 20")).toBe(says);
+      }
+    } finally {
+      for (const id of ["dpay", "dfree"]) { db.prepare("DELETE FROM disconnects WHERE user_id = ?").run(id); db.prepare("DELETE FROM web_sessions WHERE subject = ?").run(id); db.prepare("DELETE FROM users WHERE id = ?").run(id); }
+    }
+  });
+});

@@ -38,6 +38,26 @@ describe("disconnect log", () => {
     expect(db.prepare("SELECT count(*) n FROM users WHERE enc_refresh IS NOT NULL").get()).toEqual({ n: 0 });
   });
 
+  it("says a paid plan keeps running, and nothing to anyone without their own subscription", async () => {
+    const db = openDb(":memory:"), ends = Date.UTC(2099, 0, 20) / 1000;
+    addUser(db, "pays", { plan: "pro", stripe_sub: "s", sub_period_end: ends });
+    addUser(db, "stops", { plan: "pro", stripe_sub: "s", sub_period_end: ends, sub_cancel_at_end: 1 });
+    addUser(db, "stale", { plan: "agency", stripe_sub: "s", sub_period_end: 5 });
+    addUser(db, "free"); addUser(db, "comp", { plan: "plus" }); addUser(db, "lapsed", { plan: "free", stripe_sub: "s" });
+    const s = (id: string) => UserSession.load({ db, baseUrl: "https://camberstack.io", encryptionKey: KEY, google: { clientId: "c", clientSecret: "s" } } as any, id);
+    expect(s("pays").planAfterDisconnect()).toBe("Disconnecting doesn't cancel your Pro plan: it's still active and renews on January 20. To cancel it, sign in at https://camberstack.io/account and choose Manage billing.");
+    expect(s("stops").planAfterDisconnect()).toBe("Your Pro plan is already canceled: it ends on January 20 and won't renew.");
+    expect(s("stale").planAfterDisconnect()).toContain("still active and renews as usual.");
+    for (const id of ["free", "comp", "lapsed"]) expect(s(id).planAfterDisconnect()).toBeNull();
+    const real = globalThis.fetch;
+    globalThis.fetch = (async () => new Response("{}")) as any;
+    try {
+      expect((await s("pays").disconnect() as any).subscription).toContain("still active");
+      expect(await s("free").disconnect()).not.toHaveProperty("subscription");
+    } finally { globalThis.fetch = real; }
+    expect(db.prepare("SELECT plan, stripe_sub FROM users WHERE id = 'pays'").get()).toEqual({ plan: "pro", stripe_sub: "s" });
+  });
+
   it("fills in endings Google caused from before the table, once, for users still off", () => {
     const dir = mkdtempSync(join(tmpdir(), "cs-disc-"));
     try {

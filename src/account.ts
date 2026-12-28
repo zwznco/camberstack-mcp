@@ -160,11 +160,12 @@ ${COPY_JS}`));
     if (s.by) { res.status(403).type("html").send(page("Not while logged in as this user", "<p>Only the user can disconnect their account.</p>")); return; }
     const u = s.u;
     if (req.body?.confirm !== "yes") { res.redirect(303, "/account#disconnect"); return; }
-    await d.session(u.id).disconnect("account_page");
+    const session = d.session(u.id), running = session.planAfterDisconnect();
+    await session.disconnect("account_page");
     auth.close(req, res);
     res.type("html").send(page("Disconnected", `<p>Camberstack's access to your Google Ads account is revoked and the stored Google credentials are deleted.
 Your AI app can no longer use Camberstack until you connect again.</p>
-<p>Your change history is kept so you can see what was changed. To have it deleted, email <a href="mailto:adam@camberstack.io">adam@camberstack.io</a>.</p>
+${running ? `<p><strong>${esc(running)}</strong></p>\n` : ""}<p>Your change history is kept so you can see what was changed. To have it deleted, email <a href="mailto:adam@camberstack.io">adam@camberstack.io</a>.</p>
 ${d.whyDisconnect?.(u.id) ?? ""}`));
   });
 
@@ -196,7 +197,7 @@ ${d.whyDisconnect?.(u.id) ?? ""}`));
     }
     // An admin looking at the page is not the user being active.
     const s = d.session(u.id, { seen: !by });
-    const plan = s.plan();
+    const plan = s.plan(), stays = s.planAfterDisconnect();
     const history = s.history(undefined, 500);
     const apps = d.db.prepare(`SELECT coalesce(json_extract(cl.info, '$.client_name'), 'AI app') name, max(c.at) last FROM tool_calls c
       LEFT JOIN clients cl ON cl.client_id = c.client_id WHERE c.user_id = ? GROUP BY 1 ORDER BY last DESC`).all(u.id) as { name: string }[];
@@ -289,7 +290,8 @@ ${!all.length ? `<div class="card"><p class="muted">No changes yet. Ask your AI 
   : `<div class="card"><p class="muted">No changes in the last ${rangeName(days)}. <a href="/account?days=0#changes">See all ${all.length}</a>.</p></div>`}
 <p class="muted">Something wrong, missing or confusing? <a href="/feedback">Send feedback</a>.</p>
 <h2 id="disconnect">Disconnect</h2>
-${by ? `<p class="muted">Only the user can disconnect.</p>` : u.enc_refresh ? `<form method="post" action="/account/disconnect" class="danger"><p>Revokes Camberstack's Google access and deletes the stored credentials. Your AI app stops working with Camberstack until you connect again. Your change history stays here.</p>
+${by ? `<p class="muted">Only the user can disconnect.</p>` : u.enc_refresh ? `<form method="post" action="/account/disconnect" class="danger"><p>Revokes Camberstack's Google access and deletes the stored credentials. Your AI app stops working with Camberstack until you connect again. Your change history stays here.</p>${stays ? `
+<p>${esc(stays)}</p>` : ""}
 <label><input type="checkbox" name="confirm" value="yes" required> I want to disconnect</label><button class="btn-danger">Disconnect Google Ads</button></form>`
   : `<p class="muted">Already disconnected.</p>`}
 </div>
