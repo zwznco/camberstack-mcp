@@ -2679,9 +2679,15 @@ describe("OAuth + MCP end to end", () => {
     expect(await (await fetch(`${admin}/cap`, { headers: { cookie } })).text()).toContain("Cap is off.");
     setChangeCap(10);
     try {
+      // Stopped by the cap before, nothing left in the window: no longer capped, so not listed (operator, 2026-12-28).
+      db.prepare("INSERT INTO users (id, google_sub, email, plan, created_at) VALUES ('rolled', 'g-rolled', 'rolled-off@example.com', 'free', ?)").run(was.created_at);
+      db.prepare("INSERT INTO tool_calls (at, user_id, tool, ok, error, ms, bytes) VALUES (?, 'rolled', 'apply_changes', 1, 'Change limit: nothing was applied.', 5, 10)").run(Math.floor(Date.now() / 1000) - 86400);
       const capHtml = await (await fetch(`${admin}/cap`, { headers: { cookie } })).text();
       expect(capHtml).toContain("At cap");
-      expect(capHtml).toContain("Hit the cap");
+      expect(capHtml).toContain("At the cap");
+      expect(capHtml).not.toContain("rolled-off@example.com");
+      db.prepare("DELETE FROM tool_calls WHERE user_id = 'rolled'").run();
+      db.prepare("DELETE FROM users WHERE id = 'rolled'").run();
       expect(capHtml).toContain("Counting");
       expect(capHtml).toContain('href="/cap"');
       // First in the nav while the cap is on.

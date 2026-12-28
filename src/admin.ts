@@ -600,29 +600,29 @@ const ends = (t: number | null) => {
 /**
  * The change cap (FREE_CHANGE_CAP; projects/camberstack/PRICING-TEST.md): who hit it, then everyone else counting toward it
  * (dropped 2026-11-12, back 2026-11-13 at the operator's ask). Free only: anyone on another plan, paid or complimentary, has no cap
- * and drops off the page (operator, 2026-11-26; the "Paid after" stat went with it). Hit = at the cap now, or stopped by it in the
- * window (so one who rolled off stays listed).
+ * and drops off the page (operator, 2026-11-26; the "Paid after" stat went with it). At the cap = right now: once changes age out
+ * of the window a user moves to Counting, or off the page at 0, however often they were stopped before (operator, 2026-12-28).
  * Kept narrow for a phone: five columns, short labels, plan and app as chips beside the email, details on hover. Not
  * filtered by ?days: the cap's own 30-day window decides.
  */
 function capPage(v: View): string {
   const cap = changeCap();
   if (!cap) return card("Change cap", `<p class="empty">Cap is off.</p>`);
-  const rows = v.cap.filter((r) => r.plan === "free"), at = rows.filter((r) => r.atCap), hit = rows.filter((r) => r.atCap || r.stops), stopped = rows.filter((r) => r.stops);
+  const rows = v.cap.filter((r) => r.plan === "free"), at = rows.filter((r) => r.atCap), below = rows.filter((r) => !r.atCap && r.used);
   const line = (r: (typeof rows)[number]) => [
     `${userLink(v, r.id, r.email)}${r.chatgpt ? ` <span class="chip">GPT</span>` : ""}`,
     `${num(r.used)}<span class="dim">/${cap}</span>`, ends(r.windowEnds),
     r.stops ? `<span title="last ${r.lastStop ? date(r.lastStop) : ""} UTC">${bad(r.stops)}</span>` : `<span class="n dim">0</span>`,
     r.emailed ? `<span title="${date(r.emailed)} UTC">✓</span>` : `<span class="dim">—</span>`];
   const cols: (string | [string, "r"])[] = ["user", ["used", "r"], "opens", ["stops", "r"], "mail"];
-  // Counting: nobody here was stopped or mailed (both are "Hit the cap" facts), so last seen replaces those two columns.
+  // Counting: not at the cap now, so last seen replaces the stops and mail columns.
   const counting = (r: (typeof rows)[number]) => [...line(r).slice(0, 3), when(r.lastSeen)];
   return `<div class="stats">
 ${stat("At cap", num(at.length))}
-${stat("Stopped", num(stopped.length))}
+${stat("Counting", num(below.length))}
 </div>
-${card("Hit the cap", table(cols, hit.map(line), "Nobody yet."), `<small>at it or stopped</small>`)}
-${card("Counting", table(["user", ["used", "r"], "opens", "seen"], rows.filter((r) => !r.atCap && !r.stops).map(counting), "Nothing yet."),
+${card("At the cap", table(cols, at.map(line), "Nobody right now."), `<small>right now</small>`)}
+${card("Counting", table(["user", ["used", "r"], "opens", "seen"], below.map(counting), "Nothing yet."),
     `<small>since ${new Date(changeCapFrom() * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "UTC" })}</small>`)}`;
 }
 
