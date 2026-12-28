@@ -308,7 +308,7 @@ export function conversionFixes(o: { autoTaggingOff: boolean; noPrimary: boolean
     "Ask the user what a conversion is for this business (a lead form, a call, a booking, a purchase) and which page or event marks it.",
     "If the site has GA4 and that event is a key event, propose import_ga4_key_event; otherwise propose create_conversion_action.",
     "For a new site-tag action: tag_manager_containers → the site's container, then propose add_ads_conversion_tag (send_to from this tool once the action exists) "
-      + "firing on the thank-you page or the lead event, add_conversion_linker if tag_manager_setup lists none, and publish_container.",
+      + "firing on the thank-you page or the lead event, add_conversion_linker if tag_manager_setup's issues say one is missing, and publish_container.",
   ] });
   for (const a of o.silent) {
     const t = String(a.type);
@@ -319,7 +319,7 @@ export function conversionFixes(o: { autoTaggingOff: boolean; noPrimary: boolean
         `Look for a Google Ads conversion tag whose sends_to is ${st ? `${st.conversion_id}/${st.conversion_label}` : "this action's send_to (run_gaql: SELECT conversion_action.tag_snippets FROM conversion_action WHERE conversion_action.id = " + a.id + ")"}.`,
         `None there → propose add_ads_conversion_tag${st ? ` with conversion_id ${st.conversion_id} and conversion_label ${st.conversion_label}` : ""}, firing on the page or event the user confirms (never All Pages). `
           + "Paused → unpause_tag. Firing on a page or event that no longer happens → ask the user what the thank-you page or form event is now, and add a tag on it.",
-        "Propose add_conversion_linker if tag_manager_setup reports none, and publish_container last: nothing reaches the site until it's published.",
+        "Propose add_conversion_linker if tag_manager_setup's issues say one is missing, and publish_container last: nothing reaches the site until it's published.",
         "If the site doesn't use Tag Manager (no container), the tag is in the site's own code: tell the user which send_to the thank-you page must load.",
         RETIRE,
       ] });

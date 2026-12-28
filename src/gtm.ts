@@ -1,6 +1,6 @@
 /**
  * Google Tag Manager: which tags a site's container runs, and what's wrong with its conversion tracking (a Google Ads
- * conversion tag with no Conversion Linker, one firing on every page, a tag that never fires, retired Universal
+ * conversion tag with nothing saving the ad click (no Conversion Linker or Google tag on every page), one firing on every page, a tag that never fires, retired Universal
  * Analytics). Changes go through gtm-changes.ts, written to the container's workspace and made live by publishing.
  *
  * Its scopes are asked at sign-in, as an untickable box, since Google verified them (2026-11-11, 0.30.0); a personal
@@ -128,6 +128,17 @@ export async function listContainers(tm: TagManager) {
   }
 }
 
+/**
+ * Whether ad clicks are saved on every page: by a Conversion Linker, or by a Google tag or destination that fires on every
+ * page, which Google says does the linker's job (support.google.com/tagmanager/answer/7549390, read 2026-12-28).
+ */
+export function savesAdClicks(tags: any[], triggers: any[]): boolean {
+  const everyPage = new Set([...Object.keys(BUILT_IN_TRIGGERS), ...triggers
+    .filter((t) => ["pageview", "domReady", "windowLoaded", "init", "consentInit"].includes(t.type) && !t.filter?.length).map((t) => String(t.triggerId))]);
+  return tags.some((t) => !t.paused && (t.type === "gclidw"
+    || (/^(googtag|dest_)/.test(t.type) && (t.firingTriggerId ?? []).some((id: string) => everyPage.has(String(id))))));
+}
+
 /** One tag as the tools show it: what it is, what it sends where, and when it fires. */
 function tagView(t: any, triggerName: (id: string) => string) {
   const ids: Record<string, string | undefined> = {
@@ -168,8 +179,8 @@ export async function tagManagerSetup(tm: TagManager, container: string) {
   const active = tags.filter((t) => !t.paused);
   const issues: { problem: string; fix: string }[] = [];
   const conv = active.filter((t) => t.type === "awct");
-  if (conv.length && !active.some((t) => t.type === "gclidw")) {
-    issues.push({ problem: `${conv.length} Google Ads conversion tag${conv.length > 1 ? "s" : ""} but no Conversion Linker, so conversions from Safari and Firefox, which block third-party cookies, go uncounted`,
+  if (conv.length && !savesAdClicks(tags, triggers)) {
+    issues.push({ problem: `${conv.length} Google Ads conversion tag${conv.length > 1 ? "s" : ""} but no Conversion Linker and no Google tag on every page, so the ad click may not be saved where visitors land and some conversions can go uncounted`,
       fix: "add_conversion_linker, then publish_container" });
   }
   for (const t of conv) if ((t.firingTriggerId ?? []).includes(ALL_PAGES)) {
@@ -234,9 +245,13 @@ function freshGtm(): DemoGtmState {
       customEventFilter: [{ type: "equals", parameter: [P("arg0", "{{_event}}"), P("arg1", "generate_lead")] }] },
     { triggerId: "12", name: "Thank-you page", type: "pageview", path: `${ws}/triggers/12`,
       filter: [{ type: "contains", parameter: [P("arg0", "{{Page URL}}"), P("arg1", "/thank-you")] }] },
+    { triggerId: "13", name: "Homepage only", type: "pageview", path: `${ws}/triggers/13`,
+      filter: [{ type: "equals", parameter: [P("arg0", "{{Page Path}}"), P("arg1", "/")] }] },
   ];
+  // The Google tag misses most pages, so the missing Conversion Linker is a real problem (savesAdClicks); the ChatGPT
+  // listings' reviewer test cases expect the demo to report it.
   const tags = [
-    { tagId: "21", name: "Google tag", type: "googtag", parameter: [P("tagId", "G-NW0000DEMO")], firingTriggerId: [ALL_PAGES], path: `${ws}/tags/21` },
+    { tagId: "21", name: "Google tag", type: "googtag", parameter: [P("tagId", "G-NW0000DEMO")], firingTriggerId: ["13"], path: `${ws}/tags/21` },
     { tagId: "22", name: "Ads - Lead form", type: "awct", parameter: [P("conversionId", "100000001"), P("conversionLabel", "DemoLeadAbc")], firingTriggerId: ["11"], path: `${ws}/tags/22` },
     { tagId: "23", name: "Ads - Call clicks", type: "awct", parameter: [P("conversionId", "100000001"), P("conversionLabel", "DemoCallXyz")], firingTriggerId: [ALL_PAGES], path: `${ws}/tags/23` },
     { tagId: "24", name: "UA - pageviews (old)", type: "ua", parameter: [P("trackingId", "UA-0000000-1")], firingTriggerId: [ALL_PAGES], path: `${ws}/tags/24` },

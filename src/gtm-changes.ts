@@ -8,7 +8,7 @@
  * makes a version and publishes it. Undoing a publish re-publishes the version that was live before.
  */
 import { z } from "zod";
-import { ACCOUNT_PATH, ALL_PAGES, CONTAINER_PATH, TAG_TYPES, listAll, param, triggerView, workspaceOf, type TagManager } from "./gtm.js";
+import { ACCOUNT_PATH, ALL_PAGES, CONTAINER_PATH, TAG_TYPES, listAll, param, savesAdClicks, triggerView, workspaceOf, type TagManager } from "./gtm.js";
 
 /** proposals.customer_id for Tag Manager proposals. */
 export const GTM_TARGET = "gtm";
@@ -157,10 +157,10 @@ export async function resolveGtmChange(tm: TagManager, change: GtmChange): Promi
       const have = tags.find((t) => t.type === "awct" && param(t, "conversionId") === change.conversion_id && param(t, "conversionLabel") === change.conversion_label);
       if (have) return { ...base, operations: [], describe: `Add Google Ads conversion tag "${change.name}" (already there: "${have.name}", tag ${have.tagId})` };
       if (change.fires_on.kind === "all_pages") throw new Error("A conversion tag on every page counts each page view as a conversion. Fire it on the thank-you page or the lead event instead.");
-      const linker = tags.some((t) => t.type === "gclidw" && !t.paused);
+      const linked = savesAdClicks(tags, triggers);
       const r = add({ name: change.name, type: "awct", parameter: [tmpl("conversionId", change.conversion_id), tmpl("conversionLabel", change.conversion_label), bool("enableConversionLinker", true)] },
         change.fires_on, `Add Google Ads conversion tag "${change.name}" (AW-${change.conversion_id}/${change.conversion_label})`);
-      return linker ? r : { ...r, describe: `${r.describe}. The container has no Conversion Linker: add_conversion_linker too` };
+      return linked ? r : { ...r, describe: `${r.describe}. The container has no Conversion Linker and no Google tag on every page: add_conversion_linker too` };
     }
     case "add_ga4_event_tag": {
       const have = tags.find((t) => t.type === "gaawe" && param(t, "eventName") === change.event_name && (param(t, "measurementIdOverride") ?? param(t, "measurementId")) === change.measurement_id);
