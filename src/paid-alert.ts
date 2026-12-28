@@ -51,7 +51,7 @@ ${link ? `<p><a href="${esc(link)}">Open in admin</a></p>` : ""}`;
 }
 
 /** A subscriber set their plan to cancel at period end (billing.ts onCancel). Once per cancellation; never throws. */
-export async function notifyCancelled(d: PaidAlertDeps, userId: string, plan: Plan, endsAt: number | null): Promise<void> {
+export async function notifyCancelled(d: PaidAlertDeps, userId: string, plan: Plan, endsAt: number | null, disconnected = false): Promise<void> {
   try {
     const u = d.db.prepare("SELECT email, created_at FROM users WHERE id = ?").get(userId) as { email: string; created_at: number } | undefined;
     const email = u?.email ?? userId;
@@ -59,14 +59,29 @@ export async function notifyCancelled(d: PaidAlertDeps, userId: string, plan: Pl
     const ends = endsAt ? new Date(endsAt * 1000).toISOString().slice(0, 10) : "unknown";
     const link = d.adminUrl ? `${d.adminUrl}/users/${encodeURIComponent(userId)}` : "";
     const subject = `Cancelled ${planLabel(plan)}: ${email}`;
-    const text = [`${email} set Camberstack ${planLabel(plan)} to cancel. It stays active until ${ends}.`,
-      "They get the cancel_feedback email asking what it was missing; replies and notes come to you.", ...(link ? ["", link] : [])].join("\n");
-    const html = `<p><strong>${esc(email)}</strong> set Camberstack ${esc(planLabel(plan))} to cancel. It stays active until ${esc(ends)}.</p>
-<p style="color:#666">They get the cancel_feedback email asking what it was missing; replies and notes come to you.</p>${link ? `<p><a href="${esc(link)}">Open in admin</a></p>` : ""}`;
+    const did = disconnected ? `disconnected, so Camberstack ${planLabel(plan)} won't renew` : `set Camberstack ${planLabel(plan)} to cancel`;
+    const note = disconnected ? "They were told when it ends, and don't get the cancel_feedback email." : "They get the cancel_feedback email asking what it was missing; replies and notes come to you.";
+    const text = [`${email} ${did}. It stays active until ${ends}.`, note, ...(link ? ["", link] : [])].join("\n");
+    const html = `<p><strong>${esc(email)}</strong> ${esc(did)}. It stays active until ${esc(ends)}.</p>
+<p style="color:#666">${esc(note)}</p>${link ? `<p><a href="${esc(link)}">Open in admin</a></p>` : ""}`;
     if (!d.mail) { console.log(`cancel alert (mail off): ${subject}`); return; }
     await sendMail(d.mail.apiKey, { from: d.mail.from, to: [d.to], subject, text, html }, d.fetch, `cancel:${userId}:${endsAt ?? 0}`);
   } catch (e) {
     console.error(`cancel alert: ${(e as Error).message}`);
+  }
+}
+
+/** They disconnected and Stripe didn't confirm the cancellation (billing.ts onCancelStuck); the hourly sweep retries. Never throws. */
+export async function notifyCancelStuck(d: PaidAlertDeps, userId: string, plan: Plan, error: string): Promise<void> {
+  try {
+    const email = (d.db.prepare("SELECT email FROM users WHERE id = ?").get(userId) as { email: string } | undefined)?.email ?? userId;
+    const subject = `Not cancelled yet, ${planLabel(plan)}: ${email}`;
+    const lines = [`${email} disconnected, but Stripe didn't confirm cancelling Camberstack ${planLabel(plan)}: ${error}`,
+      "The billing sweep retries every hour. If the admin Revenue tab still shows it renewing tomorrow, cancel it in Stripe."];
+    if (!d.mail) { console.log(`cancel stuck alert (mail off): ${subject}`); return; }
+    await sendMail(d.mail.apiKey, { from: d.mail.from, to: [d.to], subject, text: lines.join("\n"), html: lines.map((l) => `<p>${esc(l)}</p>`).join("") }, d.fetch, `cancelstuck:${userId}:${now()}`);
+  } catch (e) {
+    console.error(`cancel stuck alert: ${(e as Error).message}`);
   }
 }
 

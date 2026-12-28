@@ -16,7 +16,7 @@ import { DEMO_CID } from "./demo.js";
 import { GA_TARGET } from "./ga4-changes.js";
 import { SC_TARGET } from "./search-console-changes.js";
 import { GTM_TARGET } from "./gtm-changes.js";
-import { ACCOUNT_WINDOW_DAYS, AGENCY_ACCOUNTS, AGENCY_PRICE_LABEL, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, PLUS_PRICE_LABEL, PRO_ACCOUNTS, PRO_PRICE_LABEL, FREE_TOOLS, freeChanges, planLabel } from "./plans.js";
+import { dateLabel, ACCOUNT_WINDOW_DAYS, AGENCY_ACCOUNTS, AGENCY_PRICE_LABEL, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, PLUS_PRICE_LABEL, PRO_ACCOUNTS, PRO_PRICE_LABEL, FREE_TOOLS, freeChanges, planLabel } from "./plans.js";
 
 interface AccountDeps {
   db: DB;
@@ -160,12 +160,11 @@ ${COPY_JS}`));
     if (s.by) { res.status(403).type("html").send(page("Not while logged in as this user", "<p>Only the user can disconnect their account.</p>")); return; }
     const u = s.u;
     if (req.body?.confirm !== "yes") { res.redirect(303, "/account#disconnect"); return; }
-    const session = d.session(u.id), running = session.planAfterDisconnect();
-    await session.disconnect("account_page");
+    const { subscription: plan } = await d.session(u.id).disconnect("account_page");
     auth.close(req, res);
     res.type("html").send(page("Disconnected", `<p>Camberstack's access to your Google Ads account is revoked and the stored Google credentials are deleted.
 Your AI app can no longer use Camberstack until you connect again.</p>
-${running ? `<p><strong>${esc(running)}</strong></p>\n` : ""}<p>Your change history is kept so you can see what was changed. To have it deleted, email <a href="mailto:adam@camberstack.io">adam@camberstack.io</a>.</p>
+${plan ? `<p><strong>${esc(plan)}</strong></p>\n` : ""}<p>Your change history is kept so you can see what was changed. To have it deleted, email <a href="mailto:adam@camberstack.io">adam@camberstack.io</a>.</p>
 ${d.whyDisconnect?.(u.id) ?? ""}`));
   });
 
@@ -198,6 +197,9 @@ ${d.whyDisconnect?.(u.id) ?? ""}`));
     // An admin looking at the page is not the user being active.
     const s = d.session(u.id, { seen: !by });
     const plan = s.plan(), stays = s.planAfterDisconnect();
+    // Someone who disconnected and came back: the plan still ends unless they turn renewal back on.
+    const ending = u.stripe_sub && u.sub_cancel_at_end && u.sub_period_end && u.sub_period_end * 1000 > Date.now()
+      ? `Canceled: ends on ${dateLabel(u.sub_period_end)} and won't renew. To keep it, choose Manage billing.` : null;
     const history = s.history(undefined, 500);
     const apps = d.db.prepare(`SELECT coalesce(json_extract(cl.info, '$.client_name'), 'AI app') name, max(c.at) last FROM tool_calls c
       LEFT JOIN clients cl ON cl.client_id = c.client_id WHERE c.user_id = ? GROUP BY 1 ORDER BY last DESC`).all(u.id) as { name: string }[];
@@ -215,6 +217,7 @@ ${d.whyDisconnect?.(u.id) ?? ""}`));
     const planCard = plan.plan !== "free"
       ? `<div class="card"><p class="label">Plan</p><p class="big">${planLabel(plan.plan)}${"complimentary" in plan ? ` <span class="chip">complimentary</span>` : ""}</p>
 <p class="muted">${plan.plan === "plus" ? "Unlimited applied changes. " : ""}${plan.accounts_in_use.length + (plan.accounts_used_only_by_teammates ?? 0)} of ${plan.accounts_included} Google Ads account${plan.accounts_included === 1 ? "" : "s"} in use (last ${ACCOUNT_WINDOW_DAYS} days).${"complimentary" in plan ? " No subscription on this account, so nothing to manage or cancel." : ""}</p>
+${ending ? `<p><strong>${esc(ending)}</strong></p>` : ""}
 ${!by && "manage_billing" in plan && plan.manage_billing ? `<a class="btn" href="${esc(plan.manage_billing)}">Manage billing</a>` : ""}
 ${!by && "pro_upgrade_url" in plan && plan.pro_upgrade_url ? `<a class="btn" href="${esc(plan.pro_upgrade_url)}">Switch to Pro · ${PRO_PRICE_LABEL}</a>` : ""}
 ${!by && "agency_upgrade_url" in plan && plan.agency_upgrade_url ? `<a class="btn" href="${esc(plan.agency_upgrade_url)}">Switch to Agency · ${AGENCY_PRICE_LABEL}</a>` : ""}

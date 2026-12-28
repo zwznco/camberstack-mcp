@@ -389,7 +389,14 @@ class FakeSearchConsole {
 
 /** Stripe, just enough of it: Checkout, session lookup, the sweep's list, subscriptions, the portal. */
 const stripe = { subStatus: "active", checkouts: [] as URLSearchParams[], portalReturn: "" };
+/** Set by the disconnect test: what it sent to subscriptions/sub_x, and whether Stripe is refusing. */
+const subX = { writes: [] as string[], down: false };
 const stripeFetch: typeof fetch = async (url, init) => {
+  if (String(url).endsWith("/subscriptions/sub_x")) {
+    if (subX.down) return new Response('{"error":{"message":"down"}}', { status: 500 });
+    if (init?.method === "POST") subX.writes.push(String(init.body));
+    return new Response(JSON.stringify({ status: "active", cancel_at_period_end: init?.method === "POST", current_period_end: 4072550400, items: { data: [{ price: { id: "price_pro" } }] } }));
+  }
   const u = String(url).replace("https://api.stripe.com/v1/", "");
   const j = (b: unknown) => new Response(JSON.stringify(b), { status: 200, headers: { "Content-Type": "application/json" } });
   if (u === "checkout/sessions" && init?.method === "POST") {
@@ -4532,27 +4539,35 @@ describe("shared plans: nothing of a teammate's reaches the other side", () => {
 });
 
 describe("disconnecting with a paid plan", () => {
-  it("says so before and after, on the account page", async () => {
+  it("cancels it, and says so before and after, on the account page", async () => {
     const add = (id: string, plan: string, sub: string | null) => {
       db.prepare("INSERT INTO users (id, google_sub, email, plan, stripe_customer, stripe_sub, sub_period_end, created_at) VALUES (?, ?, ?, ?, ?, ?, 4072550400, 1)").run(id, `g-${id}`, `${id}@x.example`, plan, sub && "cus_x", sub);
       const g = db.prepare("SELECT enc_refresh FROM users WHERE email = 'owner@example.com'").get() as { enc_refresh: string };
       db.prepare("UPDATE users SET enc_refresh = ? WHERE id = ?").run(g.enc_refresh, id);
       db.prepare("INSERT INTO web_sessions (token_hash, kind, subject, expires_at) VALUES (?, 'acc_', ?, 4072550400)").run(createHash("sha256").update(id).digest("hex"), id);
     };
-    add("dpay", "pro", "sub_x"); add("dfree", "free", null);
+    add("dpay", "pro", "sub_x"); add("ddown", "pro", "sub_x"); add("dfree", "free", null);
     try {
-      for (const [id, says] of [["dpay", true], ["dfree", false]] as const) {
+      for (const [id, says] of [["dpay", true], ["ddown", true], ["dfree", false]] as const) {
+        subX.down = id === "ddown";
         const cookie = `cs_account=${id}`;
         const before = await (await fetch(`${base}/account`, { headers: { cookie } })).text();
         expect(before).toContain("I want to disconnect");
-        expect(before.includes("Disconnecting doesn&#39;t cancel your Pro plan")).toBe(says);
+        expect(before.includes("Disconnecting also cancels your Pro plan: you keep it until January 20")).toBe(says);
         const done = await fetch(`${base}/account/disconnect`, { method: "POST", headers: { cookie, "content-type": "application/x-www-form-urlencoded" }, body: "confirm=yes" });
         const page = await done.text();
         expect(page).toContain("access to your Google Ads account is revoked");
-        expect(page.includes("still active and renews on January 20")).toBe(says);
+        expect(page.includes("Your Pro plan is canceled: it ends on January 20")).toBe(id === "dpay");
+        expect(page.includes("Your Pro plan isn&#39;t canceled yet")).toBe(id === "ddown");
+        expect((db.prepare("SELECT enc_refresh e FROM users WHERE id = ?").get(id) as { e: string | null }).e).toBeNull();  // off either way
       }
+      expect(subX.writes).toEqual(["cancel_at_period_end=true"]);
+      // Back on the account page, the plan says it's ending and how to keep it.
+      db.prepare("INSERT INTO web_sessions (token_hash, kind, subject, expires_at) VALUES (?, 'acc_', 'dpay', 4072550400)").run(createHash("sha256").update("dpay2").digest("hex"));
+      expect(await (await fetch(`${base}/account`, { headers: { cookie: "cs_account=dpay2" } })).text()).toContain("Canceled: ends on January 20 and won&#39;t renew. To keep it, choose Manage billing.");
     } finally {
-      for (const id of ["dpay", "dfree"]) { db.prepare("DELETE FROM disconnects WHERE user_id = ?").run(id); db.prepare("DELETE FROM web_sessions WHERE subject = ?").run(id); db.prepare("DELETE FROM users WHERE id = ?").run(id); }
+      subX.down = false;
+      for (const id of ["dpay", "ddown", "dfree"]) { db.prepare("DELETE FROM disconnects WHERE user_id = ?").run(id); db.prepare("DELETE FROM web_sessions WHERE subject = ?").run(id); db.prepare("DELETE FROM users WHERE id = ?").run(id); }
     }
   });
 });

@@ -24,7 +24,7 @@ import { adsReport, campaignDetails, conversionTracking, keywordsReport, searchT
 import { nextStep } from "./unreadable.js";
 
 const SERVER_NAME = "camberstack";
-export const SERVER_VERSION = "0.62.3";
+export const SERVER_VERSION = "0.63.0";
 
 const INSTRUCTIONS = `Camberstack connects the user's Google Ads account.
 Start with list_accounts. With several accounts (an agency's clients, or several brands), accounts_health checks every one at once for what needs attention, without using any of the plan's accounts. Answer the user's questions with account_overview, campaign_details, conversion_tracking, search_terms_report, ads_report and keywords_report; performance_trend (Plus and above) for what changed lately and why; run_gaql (read-only) for anything they don't cover. To change something: propose_changes → show the user the summary and ask for approval → apply_changes.
@@ -984,9 +984,9 @@ export function buildServer(session: () => UserSession, log: (c: ToolCall) => vo
     title: listing ? "Disconnect Camberstack from Google" : "Disconnect Google Ads",
     description: listing
       ? "Revokes Camberstack's access to every Google service the user granted (Google Analytics, Google Ads, Search Console, Merchant Center, "
-        + "Tag Manager) and deletes the stored credentials. Nothing in those accounts changes. The user must confirm."
-      : "Revokes Camberstack's Google access and deletes the stored credentials. The user must confirm.",
-    inputSchema: { confirm: z.literal(true).describe("Must be true; ask the user first") },
+        + "Tag Manager) and deletes the stored credentials. Nothing in those accounts changes. Stops a paid plan renewing. The user must confirm."
+      : "Revokes Camberstack's Google access, deletes stored credentials, stops a paid plan renewing. The user must confirm.",
+    inputSchema: { confirm: z.literal(true).describe("Ask the user first") },
     annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   }, () => session().disconnect());
 

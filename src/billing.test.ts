@@ -14,6 +14,7 @@ function fakeStripe() {
   const subs = new Map<string, { status: string; price: string; end?: number; cancel?: boolean; onItem?: boolean; invoice?: string; reason?: string }>();
   const invoices = new Map<string, any>(), byCustomer = new Map<string, any[]>(), lists: string[] = [];
   const sessions = new Map<string, any>();
+  const writes: string[] = [], down = { on: false };
   const created: Record<string, string>[] = [];
   const f = (async (u: string, init?: RequestInit) => {
     const url = new URL(String(u)), path = url.pathname.replace("/v1/", "");
@@ -27,6 +28,12 @@ function fakeStripe() {
     if (path === "checkout/sessions") return json({ data: [...sessions.values()] });
     if (path.startsWith("subscriptions/")) {
       const s = subs.get(path.split("/")[1]!);
+      if (init?.method && init.method !== "GET") {
+        writes.push(`${init.method} ${path} ${init.body ?? ""}`.trim());
+        if (down.on) return json({ error: { message: "down" } }, 500);
+        if (s && init.method === "DELETE") Object.assign(s, { status: "canceled", reason: "cancellation_requested" });
+        else if (s && String(init.body).includes("cancel_at_period_end=true")) s.cancel = true;
+      }
       return s ? json({ status: s.status, latest_invoice: s.invoice, cancellation_details: { reason: s.reason ?? null }, cancel_at_period_end: Boolean(s.cancel), ...(s.onItem ? {} : { current_period_end: s.end }),
         items: { data: [{ price: { id: s.price }, ...(s.onItem ? { current_period_end: s.end } : {}) }] } }) : json({ error: { message: "No such subscription" } }, 404);
     }
@@ -36,7 +43,7 @@ function fakeStripe() {
     if (path === "billing_portal/sessions") return json({ url: "https://billing.stripe.test/portal" });
     return json({ error: { message: `unexpected ${path}` } }, 400);
   }) as typeof fetch;
-  return { f, subs, invoices, byCustomer, lists, sessions, created };
+  return { f, subs, invoices, byCustomer, lists, sessions, created, writes, down };
 }
 
 describe("Agency plan billing", () => {
@@ -367,5 +374,57 @@ describe("plan_events kinds", () => {
     expect(db.prepare("SELECT kind, src, at FROM plan_events ORDER BY at").all()).toEqual([
       { kind: "paid", src: "sub_1", at: 5 }, { kind: "switch", src: "pro>agency", at: 6 }, { kind: "lapsed", src: "pro", at: 7 }]);
     db.close();
+  });
+});
+
+describe("disconnecting cancels the plan", () => {
+  const END = now() + 20 * 86400;
+  const setup = () => {
+    const db = openDb(":memory:"), stripe = fakeStripe(), cancels: unknown[][] = [], stuck: unknown[][] = [];
+    const billing = new Billing({ db, baseUrl: "http://x", signingKey: Buffer.alloc(32, 1), fetch: stripe.f, stripe: { secretKey: "sk", proPriceId: PRO },
+      onCancel: (...a) => { cancels.push(a); }, onCancelStuck: (...a) => { stuck.push(a); } });
+    const user = (id: string, plan: string, sub: string | null) => db.prepare("INSERT INTO users (id, google_sub, email, plan, stripe_customer, stripe_sub, sub_period_end, sub_cancel_at_end, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 1)")
+      .run(id, `g-${id}`, `${id}@example.com`, plan, sub && `cus_${id}`, sub, END);
+    const row = (id: string) => db.prepare("SELECT plan, sub_cancel_at_end c, sub_cancel_seen_at seen, sub_cancel_wanted_at wanted FROM users WHERE id = ?").get(id);
+    return { stripe, billing, cancels, stuck, user, row };
+  };
+
+  it("stops it renewing, keeps the paid period, alerts once and doesn't set off cancel_feedback", async () => {
+    const t = setup(); t.user("a", "pro", "sub_a"); t.stripe.subs.set("sub_a", { status: "active", price: PRO, end: END });
+    expect(await t.billing.cancelOnDisconnect("a")).toEqual({ state: "scheduled", plan: "pro", ends: END });
+    expect(t.row("a")).toEqual({ plan: "pro", c: 1, seen: null, wanted: null });
+    expect(await t.billing.cancelOnDisconnect("a")).toMatchObject({ state: "already" });
+    await t.billing.sweep();
+    expect(t.row("a")).toEqual({ plan: "pro", c: 1, seen: null, wanted: null });
+    expect(t.cancels).toEqual([["a", "pro", END, true]]);
+    expect(t.stripe.writes).toEqual(["POST subscriptions/sub_a cancel_at_period_end=true"]);
+    // They came back and turned renewal on in the portal: the sweep must not cancel it again.
+    t.stripe.subs.get("sub_a")!.cancel = false;
+    await t.billing.sweep(); await t.billing.sweep();
+    expect(t.row("a")).toMatchObject({ plan: "pro", c: 0 });
+    expect(t.stripe.writes).toHaveLength(1);
+  });
+
+  it("ends a past-due plan now, so the failed payment isn't retried", async () => {
+    const t = setup(); t.user("p", "pro", "sub_p"); t.stripe.subs.set("sub_p", { status: "past_due", price: PRO, end: END });
+    expect(await t.billing.cancelOnDisconnect("p")).toMatchObject({ state: "ended" });
+    expect(t.stripe.writes).toEqual(["DELETE subscriptions/sub_p"]);
+    expect(t.row("p")).toMatchObject({ plan: "free", wanted: null });
+  });
+
+  it("retries from the sweep when Stripe is down, and leaves people without a subscription alone", async () => {
+    const t = setup(); t.user("d", "pro", "sub_d"); t.stripe.subs.set("sub_d", { status: "active", price: PRO, end: END });
+    t.stripe.down.on = true;
+    expect(await t.billing.cancelOnDisconnect("d")).toMatchObject({ state: "pending" });
+    expect(t.stuck).toHaveLength(1);
+    await t.billing.sweep();
+    expect(t.row("d")).toMatchObject({ c: 0, wanted: expect.any(Number) });
+    t.stripe.down.on = false;
+    await t.billing.sweep();
+    expect(t.row("d")).toEqual({ plan: "pro", c: 1, seen: null, wanted: null });
+    expect(t.cancels).toEqual([["d", "pro", END, true]]);
+    t.user("free", "free", null); t.user("comp", "pro", null); const n = t.stripe.writes.length;
+    for (const id of ["free", "comp"]) expect(await t.billing.cancelOnDisconnect(id)).toBeNull();
+    expect(t.stripe.writes).toHaveLength(n);
   });
 });

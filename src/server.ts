@@ -38,7 +38,7 @@ import { initErrorReporting, reportError } from "./sentry.js";
 import { ENTRIES, LISTING_ENTRIES, type Entry } from "./entries.js";
 import { teeToFile } from "./logfile.js";
 import { ErrorAlerts, stuckNow, UNSUPPORTED_PREFIX } from "./alerts.js";
-import { notifyCancelled, notifyPaid, notifyPastDue, notifySwitched } from "./paid-alert.js";
+import { notifyCancelled, notifyCancelStuck, notifyPaid, notifyPastDue, notifySwitched } from "./paid-alert.js";
 import { PageSpeedClient } from "./pagespeed.js";
 const DRAIN_FILE = "/tmp/drain";
 
@@ -86,7 +86,8 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
     void notifyPaid(alertDeps, id, plan, subId);
   },
     onTrial: (id, plan, subId) => { void notifyPaid(alertDeps, id, plan, subId, true); },
-    onCancel: (id, plan, endsAt) => { void notifyCancelled(alertDeps, id, plan, endsAt); },
+    onCancel: (id, plan, endsAt, disconnected) => { void notifyCancelled(alertDeps, id, plan, endsAt, disconnected); },
+    onCancelStuck: (id, plan, error) => { void notifyCancelStuck(alertDeps, id, plan, error); },
     onSwitch: (id, from, to) => { void notifySwitched(alertDeps, id, from, to); },
     onPastDue: (id, plan, inv) => { void notifyPastDue(alertDeps, id, plan, inv); },
     signingKey: deriveKey(cfg.encryptionKey, "billing-links") });
@@ -132,7 +133,7 @@ export function createApp(cfg: Config, db: DB, overrides: Overrides = {}): Servi
     agencyAccounts: billing.agencyEnabled ? cfg.agencyAccounts : undefined,
     agency75Accounts: billing.agency75Enabled ? AGENCY75_ACCOUNTS : undefined, plusAvailable: billing.plusEnabled,
     billingLink: (kind, userId) => billing.link(kind, userId, "tool"), plansLink: (userId) => billing.plansLink(userId),
-    refreshPlan: (userId) => billing.refreshPlan(userId),
+    refreshPlan: (userId) => billing.refreshPlan(userId), cancelPlan: (userId) => billing.cancelOnDisconnect(userId),
     grantLink: (kind, userId) => grants.link(kind, userId), ...overrides,
   };
   const accountDeps: SessionDeps = { ...deps, billingLink: overrides.billingLink ?? ((kind, userId) => billing.link(kind, userId, "account")) };

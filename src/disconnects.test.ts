@@ -45,14 +45,14 @@ describe("disconnect log", () => {
     addUser(db, "stale", { plan: "agency", stripe_sub: "s", sub_period_end: 5 });
     addUser(db, "free"); addUser(db, "comp", { plan: "plus" }); addUser(db, "lapsed", { plan: "free", stripe_sub: "s" });
     const s = (id: string) => UserSession.load({ db, baseUrl: "https://camberstack.io", encryptionKey: KEY, google: { clientId: "c", clientSecret: "s" } } as any, id);
-    expect(s("pays").planAfterDisconnect()).toBe("Disconnecting doesn't cancel your Pro plan: it's still active and renews on January 20. To cancel it, sign in at https://camberstack.io/account and choose Manage billing.");
+    expect(s("pays").planAfterDisconnect()).toBe("Disconnecting also cancels your Pro plan: you keep it until January 20, and it won't renew.");
     expect(s("stops").planAfterDisconnect()).toBe("Your Pro plan is already canceled: it ends on January 20 and won't renew.");
-    expect(s("stale").planAfterDisconnect()).toContain("still active and renews as usual.");
+    expect(s("stale").planAfterDisconnect()).toContain("until the end of the period you paid for, and it won't renew");
     for (const id of ["free", "comp", "lapsed"]) expect(s(id).planAfterDisconnect()).toBeNull();
     const real = globalThis.fetch;
     globalThis.fetch = (async () => new Response("{}")) as any;
     try {
-      expect((await s("pays").disconnect() as any).subscription).toContain("still active");
+      expect(await s("pays").disconnect()).not.toHaveProperty("subscription");  // no billing wired in: nothing claimed
       expect(await s("free").disconnect()).not.toHaveProperty("subscription");
     } finally { globalThis.fetch = real; }
     expect(db.prepare("SELECT plan, stripe_sub FROM users WHERE id = 'pays'").get()).toEqual({ plan: "pro", stripe_sub: "s" });

@@ -36,8 +36,10 @@ export interface BillingDeps {
   onPaid?: (userId: string, plan: Plan, subId: string) => void;
   /** A $0 checkout (a free first month): the plan started, nothing paid yet. The operator alert only; no ad conversion. */
   onTrial?: (userId: string, plan: Plan, subId: string) => void;
-  /** Told once when a renewing subscription is set to cancel at period end (paid-alert.ts mails the operator). */
-  onCancel?: (userId: string, plan: Plan, endsAt: number | null) => void;
+  /** Told once when a renewing subscription is set to cancel at period end, by them or by disconnecting (paid-alert.ts mails the operator). */
+  onCancel?: (userId: string, plan: Plan, endsAt: number | null, disconnected?: boolean) => void;
+  /** Told once when a disconnect couldn't cancel the plan at Stripe; the sweep keeps trying (paid-alert.ts mails the operator). */
+  onCancelStuck?: (userId: string, plan: Plan, error: string) => void;
   /** Told once when the sweep sees a move between paid plans (the billing portal; paid-alert.ts mails the operator). */
   onSwitch?: (userId: string, from: Plan, to: Plan) => void;
   /** Told once when the sweep first sees a renewal payment failed (paid-alert.ts mails the operator). */
@@ -46,6 +48,12 @@ export interface BillingDeps {
 
 /** The unpaid renewal invoice, as far as Stripe told us: nulls when it couldn't be read. Amount in the currency's minor unit. */
 export interface FailedInvoice { id: string | null; amount: number | null; currency: string | null; nextRetry: number | null }
+
+/**
+ * What disconnecting did to their plan. scheduled: it won't renew. already: they had cancelled it. ended: a failed renewal was
+ * still being retried, so it ended now. pending: Stripe didn't confirm, and the sweep retries.
+ */
+export interface DisconnectCancel { state: "scheduled" | "already" | "ended" | "pending"; plan: Plan; ends: number | null }
 
 export class Billing {
   constructor(private d: BillingDeps) {}
@@ -143,6 +151,50 @@ export class Billing {
     this.d.db.prepare(`UPDATE users SET sub_period_end = ?, sub_cancel_at_end = ?${newly ? ", sub_cancel_seen_at = ?" : p.cancel ? "" : ", sub_cancel_seen_at = NULL"} WHERE id = ?`)
       .run(...(newly ? [p.end, p.cancel, now(), userId] : [p.end, p.cancel, userId]));
     if (newly) try { this.d.onCancel?.(userId, was!.plan, p.end); } catch { /* an alert must not break the sweep */ }
+  }
+
+  /**
+   * They disconnected: their plan won't renew (operator, 2026-12-28; someone paid for two logins). It runs to the end of the
+   * period they paid for, so connecting again with another login loses nothing, and they can turn renewal back on in Manage
+   * billing. Only for someone who disconnected themselves (session.ts disconnect), never a revoked or idle connection. Null
+   * without a subscription of their own. Never throws: what Stripe didn't confirm stays in sub_cancel_wanted_at for the sweep.
+   */
+  async cancelOnDisconnect(userId: string): Promise<DisconnectCancel | null> {
+    const u = this.d.db.prepare(`SELECT plan, stripe_sub, sub_period_end ends FROM users WHERE id = ? AND ${payingSql()}`).get(userId) as
+      { plan: Plan; stripe_sub: string; ends: number | null } | undefined;
+    if (!u) return null;
+    this.d.db.prepare("UPDATE users SET sub_cancel_wanted_at = ? WHERE id = ?").run(now(), userId);
+    try {
+      if (!this.enabled) throw new Error("billing isn't configured");
+      return await this.applyCancel(userId, u.plan, await this.stripe(`subscriptions/${u.stripe_sub}`), u.stripe_sub);
+    } catch (e) {
+      console.error(`billing: cancel on disconnect: ${userId}: ${(e as Error).message}`);
+      try { this.d.onCancelStuck?.(userId, u.plan, (e as Error).message); } catch { /* an alert must not break a disconnect */ }
+      return { state: "pending", plan: u.plan, ends: u.ends };
+    }
+  }
+
+  /** Cancel at Stripe what a disconnect asked for, and record it. Throws if Stripe refuses, leaving sub_cancel_wanted_at set. */
+  private async applyCancel(userId: string, plan: Plan, sub: any, subId: string): Promise<DisconnectCancel> {
+    const done = (state: DisconnectCancel["state"], ends: number | null): DisconnectCancel => {
+      this.d.db.prepare("UPDATE users SET sub_cancel_wanted_at = NULL WHERE id = ?").run(userId);
+      return { state, plan, ends };
+    };
+    const end = () => {
+      this.d.db.prepare("UPDATE users SET plan = 'free', paid_ended_at = ?, sub_past_due_at = NULL WHERE id = ?").run(now(), userId);
+      this.syncTeams();
+      return done("ended", null);
+    };
+    if (!LIVE.has(sub.status)) return end();
+    // The period they'd keep was never paid for, and Stripe would go on charging the card for it. Ending now stops the retries.
+    if (sub.status === "past_due") { await this.stripe(`subscriptions/${subId}`, undefined, "DELETE"); return end(); }
+    const was = this.period(sub);
+    const after = was.cancel ? was : this.period(await this.stripe(`subscriptions/${subId}`, { cancel_at_period_end: "true" }));
+    if (!after.cancel) throw new Error("Stripe left it renewing");
+    // Not savePeriod: it stamps sub_cancel_seen_at, which sends cancel_feedback. Disconnecting has its own question (disconnects.ts).
+    this.d.db.prepare("UPDATE users SET sub_period_end = ?, sub_cancel_at_end = 1 WHERE id = ?").run(after.end, userId);
+    if (!was.cancel) try { this.d.onCancel?.(userId, plan, after.end, true); } catch { /* an alert must not break a disconnect */ }
+    return done(was.cancel ? "already" : "scheduled", after.end);
   }
 
   /**
@@ -265,8 +317,8 @@ export class Billing {
     if (!this.enabled) return;
     // One bad answer from Stripe must not stop the rest: each step and each user fails on its own.
     try { await this.settleCompleted(); } catch (e) { console.error(`billing sweep: settle: ${(e as Error).message}`); }
-    const paying = this.d.db.prepare(`SELECT id, plan, stripe_sub, stripe_customer FROM users WHERE ${payingSql()}`).all() as
-      { id: string; plan: Plan; stripe_sub: string; stripe_customer: string | null }[];
+    const paying = this.d.db.prepare(`SELECT id, plan, stripe_sub, stripe_customer, sub_cancel_wanted_at wanted FROM users WHERE ${payingSql()}`).all() as
+      { id: string; plan: Plan; stripe_sub: string; stripe_customer: string | null; wanted: number | null }[];
     for (const p of paying) {
       let sub: any;
       try {
@@ -275,6 +327,13 @@ export class Billing {
         // A subscription Stripe no longer has (deleted, or from test mode) has ended; anything else, retry next hour.
         if ((e as { status?: number }).status !== 404) { console.error(`billing sweep: ${p.id}: ${(e as Error).message}`); continue; }
         sub = { status: "missing" };
+      }
+      // Disconnected while Stripe was down: finish cancelling before anything below reads it as renewing.
+      if (p.wanted && LIVE.has(sub.status)) {
+        try {
+          if ((await this.applyCancel(p.id, p.plan, sub, p.stripe_sub)).state === "ended") continue;
+          sub = await this.stripe(`subscriptions/${p.stripe_sub}`);
+        } catch (e) { console.error(`billing sweep: cancel ${p.id}: ${(e as Error).message}`); }
       }
       const plan = LIVE.has(sub.status) ? this.planOf(sub) : "free";
       // Back on Free: approvals made while paid were unlimited, so the change cap counts from now (session.ts capCounted).
@@ -285,7 +344,7 @@ export class Billing {
       }
       // Ended because the payment never came, not because they cancelled: lifecycle.ts's plan_lapsed email reads it.
       if (plan === "free" && this.lapsed(p.id, sub)) this.track(p.id, "lapsed", p.plan);
-      if (plan !== p.plan) this.d.db.prepare(`UPDATE users SET plan = ?${plan === "free" ? ", paid_ended_at = ?, sub_past_due_at = NULL" : ""} WHERE id = ?`)
+      if (plan !== p.plan) this.d.db.prepare(`UPDATE users SET plan = ?${plan === "free" ? ", paid_ended_at = ?, sub_past_due_at = NULL, sub_cancel_wanted_at = NULL" : ""} WHERE id = ?`)
         .run(...(plan === "free" ? [plan, now(), p.id] : [plan, p.id]));
       if (plan !== "free") { this.savePeriod(p.id, sub); this.convertTrial(p.id, plan, p.stripe_sub, sub); await this.trackPastDue(p.id, plan, sub); }
       await this.countMonths(p.id, p.stripe_customer, sub);

@@ -6,6 +6,7 @@ import { endConnection, type DisconnectHow } from "./disconnects.js";
 import { invitesFor, logTeam, MEMBER_LIMIT_NOTE, seats, teamEndedAt, teamOf, type Team } from "./teams.js";
 import { randomUUID } from "node:crypto";
 import { nextStep } from "./unreadable.js";
+import type { DisconnectCancel } from "./billing.js";
 import type { DB, ProposalRow, UserRow } from "./db.js";
 import { now } from "./db.js";
 import { decrypt } from "./crypto.js";
@@ -197,6 +198,8 @@ export interface SessionDeps {
   proEmails: Set<string>;
   /** Asks Stripe whether this user just paid; true when that made them Pro (billing.ts refreshPlan). */
   refreshPlan?: (userId: string) => Promise<boolean>;
+  /** Stops the user's own subscription renewing once they disconnect (billing.ts cancelOnDisconnect). Never throws. */
+  cancelPlan?: (userId: string) => Promise<DisconnectCancel | null>;
   /** Signed per-user billing links (billing.ts); null when billing isn't configured. */
   billingLink?: (kind: "upgrade" | "billing" | "agency" | "agency75" | "plus", userId: string) => string | null;
   /** A personal /plans link, so a view counts in the paywall funnel (billing.ts plansLink). */
@@ -2608,16 +2611,28 @@ export class UserSession {
   }
 
   /**
-   * What disconnecting leaves running: the user's own Stripe subscription, which it doesn't touch. Null without one (Free,
-   * complimentary, on a teammate's plan). Someone disconnected with Pro still set to renew and nothing said so (2026-12-28).
+   * What disconnecting does to the user's own Stripe subscription: it stops renewing (billing.ts cancelOnDisconnect, 2026-12-28).
+   * Null without one (Free, complimentary, on a teammate's plan).
    */
   planAfterDisconnect(): string | null {
-    const s = this.deps.db.prepare(`SELECT plan, sub_period_end ends, coalesce(sub_cancel_at_end, 0) cancel FROM users WHERE id = ? AND ${payingSql()}`)
-      .get(this.user.id) as { plan: Plan; ends: number | null; cancel: number } | undefined;
+    const s = this.deps.db.prepare(`SELECT plan, sub_period_end ends, coalesce(sub_cancel_at_end, 0) cancel, sub_past_due_at due FROM users WHERE id = ? AND ${payingSql()}`)
+      .get(this.user.id) as { plan: Plan; ends: number | null; cancel: number; due: number | null } | undefined;
     if (!s) return null;
-    const on = s.ends && s.ends > now() ? ` on ${dateLabel(s.ends)}` : "", name = planLabel(s.plan);
-    return s.cancel ? `Your ${name} plan is already canceled: it ends${on || " with the period you paid for"} and won't renew.`
-      : `Disconnecting doesn't cancel your ${name} plan: it's still active and renews${on || " as usual"}. To cancel it, sign in at ${this.deps.baseUrl}/account and choose Manage billing.`;
+    const name = planLabel(s.plan), on = s.ends && s.ends > now() ? dateLabel(s.ends) : null;
+    if (s.due) return `Disconnecting also cancels your ${name} plan right away, and the payment that failed won't be tried again.`;
+    return s.cancel ? `Your ${name} plan is already canceled: it ends ${on ? `on ${on}` : "with the period you paid for"} and won't renew.`
+      : `Disconnecting also cancels your ${name} plan: you keep it until ${on ?? "the end of the period you paid for"}, and it won't renew.`;
+  }
+
+  /** What disconnecting did to it. */
+  private planDisconnected(c: DisconnectCancel | null | undefined): string | null {
+    if (!c) return null;
+    const name = planLabel(c.plan), ends = c.ends && c.ends > now() ? `on ${dateLabel(c.ends)}` : "with the period you paid for";
+    const keep = ` To keep it, connect again, then sign in at ${this.deps.baseUrl}/account and choose Manage billing before it ends.`;
+    return c.state === "ended" ? `Your ${name} plan has ended, and you won't be charged again.`
+      : c.state === "already" ? `Your ${name} plan was already canceled: it ends ${ends} and won't renew.`
+      : c.state === "scheduled" ? `Your ${name} plan is canceled: it ends ${ends} and won't renew.${keep}`
+      : `Your ${name} plan isn't canceled yet: our payment provider didn't confirm it. We'll keep trying every hour. To cancel it yourself, sign in at ${this.deps.baseUrl}/account and choose Manage billing.`;
   }
 
   /** Revoke at Google, forget the refresh token and every token we issued. Change history is kept. */
@@ -2625,8 +2640,9 @@ export class UserSession {
     if (this.user.enc_refresh) await revokeGoogleToken(decrypt(this.deps.encryptionKey, this.user.enc_refresh));
     this.forgetGoogle(how);
     this.deps.db.prepare("DELETE FROM tokens WHERE user_id = ?").run(this.user.id);
-    const subscription = this.planAfterDisconnect();
-    return { disconnected: true, ...(subscription ? { subscription: `${subscription} Tell the user this.` } : {}), note: "Google access revoked and stored credentials deleted. To delete your change history too, email adam@camberstack.io." };
+    // Last, and it never throws: a Stripe failure must not leave them connected.
+    const subscription = this.planDisconnected(await this.deps.cancelPlan?.(this.user.id));
+    return { disconnected: true, ...(subscription ? { subscription } : {}), note: `Google access revoked and stored credentials deleted.${subscription ? " Tell the user what `subscription` says about their plan." : ""} To delete your change history too, email adam@camberstack.io.` };
   }
 }
 

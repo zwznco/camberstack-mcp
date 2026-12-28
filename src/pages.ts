@@ -486,7 +486,7 @@ Reports and query results are not stored. Details in the <a href="/privacy">priv
 <div><h3>How do I disconnect?</h3>
 <p>Sign in at <a href="/account">camberstack.io/account</a> and choose <strong>Disconnect Google Ads</strong>, or remove Camberstack at
 <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>. You can also ask your AI to use the <code>disconnect</code>
-tool, though some apps (ChatGPT, for one) block disconnect requests from chat.</p></div>
+tool, though some apps (ChatGPT, for one) block disconnect requests from chat. If you have a paid plan, disconnecting from your account page or your AI also stops it renewing: you keep it to the end of the period you paid for. Removing Camberstack at Google doesn't cancel a plan.</p></div>
 ${freeFaq()}<div><h3>What counts as an account?</h3>
 <p>Each Google Ads account you actually use Camberstack on in the last ${ACCOUNT_WINDOW_DAYS} days, not every account your login can see.
 A manager (MCC) account and the demo account don't count. Free covers one account at a time: your AI asks which one first, and
@@ -731,7 +731,7 @@ ${guideTroubleshooting("ChatGPT",
 <h2>Questions</h2>
 <h3>How do I disconnect?</h3>
 <p>ChatGPT blocks disconnect requests from chat, so sign in at <a href="/account">camberstack.io/account</a> and choose
-<strong>Disconnect Google Ads</strong>, or remove Camberstack at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>.</p>
+<strong>Disconnect Google Ads</strong>, or remove Camberstack at <a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>. If you have a paid plan, disconnecting from your account page also stops it renewing: you keep it to the end of the period you paid for. Removing Camberstack at Google doesn't cancel a plan.</p>
 <h3>Does ChatGPT see my whole Google account?</h3>
 <p>No. The Google sign-in is Camberstack's, not ChatGPT's, and it shares only Google Ads, your email address and, if you leave them
 ticked, Search Console, Google Analytics, Merchant Center and Tag Manager (changed only when you approve a proposal). ChatGPT sees the answers Camberstack returns to the questions you ask, nothing else.</p>
@@ -1587,7 +1587,7 @@ Details in the <a href="/privacy">privacy policy</a>.</p>
 
 <h2 id="disconnect">Disconnect</h2>
 <p>Sign in at <a href="/account">camberstack.io/account</a> and choose <strong>Disconnect Google Ads</strong>, or remove Camberstack at
-<a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>. You can also ask your AI to use the <code>disconnect</code> tool.</p>
+<a href="https://myaccount.google.com/permissions">myaccount.google.com/permissions</a>. You can also ask your AI to use the <code>disconnect</code> tool. If you have a paid plan, disconnecting from your account page or your AI also stops it renewing: you keep it to the end of the period you paid for. Removing Camberstack at Google doesn't cancel a plan.</p>
 
 ${troubleshooting("Your AI app",
   "Mention Camberstack by name, for example <em>\"Using Camberstack, how did my campaigns do last month?\"</em>, and check the connector is enabled for this chat.",
@@ -1778,7 +1778,7 @@ your Merchant Center products and your Tag Manager containers (including publish
     : `If you add them to your connection, it can also read your Search Console data and your Google Analytics data, and change your Search Console sitemaps and properties and your Google Analytics setup when you approve a specific proposal.`}
 There is a free plan and paid plans, described at <a href="/#pricing">camberstack.io/#pricing</a>.</p>
 <h2>Paid subscriptions</h2>
-<p>Paid plans are billed monthly in advance through Stripe until you cancel. You can cancel any time from the billing link the <code>billing</code> tool gives you; your plan continues until the end of the period you paid for, and we don't refund partial months. Switching between Pro and Agency takes effect right away, and Stripe prorates the difference. If we change the price we will email you at least 30 days before it applies to you.</p>
+<p>Paid plans are billed monthly in advance through Stripe until you cancel. You can cancel any time from the billing link the <code>billing</code> tool gives you; your plan continues until the end of the period you paid for, and we don't refund partial months. Disconnecting Camberstack from your account page or with the <code>disconnect</code> tool cancels it the same way; if a renewal payment has failed, it ends right away. Removing our access at Google doesn't cancel it. Switching between Pro and Agency takes effect right away, and Stripe prorates the difference. If we change the price we will email you at least 30 days before it applies to you.</p>
 <h2>You stay in control, and responsible</h2>
 <p>Recommendations are generated from your account data and may be wrong. You decide what to approve, and you are responsible
 for changes you approve, for your Google Ads spend, and for the tracking and consent on any website you measure with Google Analytics or tag through Tag Manager. Review proposals before approving them.</p>
