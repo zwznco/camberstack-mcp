@@ -92,7 +92,7 @@ ol.steps>li{margin-bottom:28px}
 .acct .grid{margin-top:0}.acct .card{display:flex;flex-direction:column;gap:10px}
 .label{font-size:13px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.05em;margin:0}
 .big{font-size:26px;font-weight:600;letter-spacing:-.01em;margin:0}
-.acct .team + .grid{margin-top:20px}.acct .team button.btn{border:0;font:inherit;cursor:pointer}.acct .team ul{margin:0}.acct .team input[type=email]{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:8px;max-width:100%}
+.acct .team + .grid{margin-top:20px}.acct .team button.btn{border:0;font:inherit;cursor:pointer}.acct .team ul{margin:0}.acct .team .invite{margin-top:14px}.acct .team .invite label{display:block;font-size:14px;color:var(--muted);margin-bottom:6px}.acct .team .invite div{display:flex;flex-wrap:wrap;gap:8px}.acct .team input[type=email]{-webkit-appearance:none;appearance:none;box-sizing:border-box;flex:1 1 220px;max-width:340px;min-width:0;font:inherit;font-size:16px;color:var(--fg);background:var(--bg);padding:9px 12px;border:1px solid var(--line);border-radius:8px}.acct .team input[type=email]::placeholder{color:var(--muted);opacity:.7}.acct .team input[type=email]:focus{outline:2px solid var(--accent);outline-offset:-1px;border-color:var(--accent)}
 .acct .card p{margin:0}.acct .card .btn{align-self:flex-start;margin-top:auto}
 .dot{display:inline-block;width:9px;height:9px;border-radius:50%;margin-right:7px;background:var(--muted)}.dot.ok{background:#2f9e6e}
 .chips{display:flex;flex-wrap:wrap;gap:6px}.chip{font-size:13px;border:1px solid var(--line);border-radius:99px;padding:2px 10px;color:var(--muted)}

@@ -211,7 +211,7 @@ export function teamSection(db: DB, u: UserRow, readOnly = false): string {
   const s = seats(db, u.id);
   if (s) out.push(`<p>${planLabel(u.plan)} includes ${s.included} logins, and ${s.used} ${s.used === 1 ? "is" : "are"} in use. Each person signs in with their own Google account and sees only what Google lets them open. You share the plan's account limit; an account two of you use counts once.</p>
 <ul><li>${esc(u.email)} (you)</li>${s.rows.map((r) => `<li>${esc(r.email)}${r.joined_at ? "" : ` <span class="muted">(invited)</span>`}${button("end", r.id, "Remove")}</li>`).join("")}</ul>
-${readOnly || s.used >= s.included ? "" : `<form method="post" action="/account/team/invite"><label>Their Google account's email <input type="email" name="email" required maxlength="254"></label> <button class="btn">Invite</button></form>`}`);
+${readOnly || s.used >= s.included ? "" : `<form class="invite" method="post" action="/account/team/invite"><label for="invite-email">Their Google account's email</label><div><input type="email" id="invite-email" name="email" placeholder="name@company.com" autocomplete="off" required maxlength="254"><button class="btn">Invite</button></div></form>`}`);
   return out.length ? `<h2 id="team">Team</h2>\n<div class="card team">${out.join("\n")}</div>` : "";
 }
 
