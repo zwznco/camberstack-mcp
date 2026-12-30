@@ -38,8 +38,9 @@ export const DISCONNECT_REASONS = {
   access: "I wasn't comfortable with the access it asks for",
   not_working: "I couldn't get it to work",
   missing: "It's missing something I need",
+  switched: "I'm using a different tool",
   done: "I was only trying it out",
-  other: "Something else",
+  other: "Another reason",
 } as const;
 type DisconnectReason = keyof typeof DISCONNECT_REASONS;
 const NOTE_MAX = 5000;
