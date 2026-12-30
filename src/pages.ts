@@ -396,7 +396,7 @@ export function homePage(baseUrl: string): string {
 <ul class="also">
 <li>Negative keywords and budgets up to whole new Search, Performance Max, Display and YouTube campaigns</li>
 <li>One URL and a Google sign-in for Claude, ChatGPT, Cursor or any MCP app. Works with manager (MCC) accounts</li>
-<li>Optional <a href="/google-search-console-mcp">Search Console</a>: where you already rank, which searches you may be paying for twice, and sitemaps you approve</li>
+<li>Optional <a href="https://camberstack.com/google-search-console-mcp/">Search Console</a>: where you already rank, which searches you may be paying for twice, and sitemaps you approve</li>
 <li>Optional <a href="/google-analytics-mcp">Google Analytics 4</a>: which landing pages turn ad clicks into conversions</li>
 <li>Optional <a href="/google-merchant-center-mcp">Merchant Center</a>: why products are disapproved or limited, what they were earning in Shopping ads, and fixes you approve</li>
 <li>Optional <a href="https://camberstack.com/google-tag-manager-mcp/">Tag Manager</a>: conversion tracking mistakes in your container, and the tags and publishes you approve to fix them</li>
@@ -425,7 +425,7 @@ ${pairList([
   ["Mark or unmark an event as a key event", "Restores the previous setting"],
   ["Link or unlink a Google Ads account", "Restores the previous link"],
 ], "Undo")}
-<p class="muted small">Google Ads, <a href="/google-search-console-mcp">Search Console</a>, Google Analytics, <a href="/google-merchant-center-mcp">Merchant Center</a> and <a href="https://camberstack.com/google-tag-manager-mcp/">Tag Manager</a> are each optional: untick any of them, and when you later ask about it Camberstack gives you a one-click link that adds it. The <a href="#demo">demo</a> includes a sample GA4 property. <a href="/google-analytics-mcp">More on the Google Analytics tools</a>.</p>
+<p class="muted small">Google Ads, <a href="https://camberstack.com/google-search-console-mcp/">Search Console</a>, Google Analytics, <a href="/google-merchant-center-mcp">Merchant Center</a> and <a href="https://camberstack.com/google-tag-manager-mcp/">Tag Manager</a> are each optional: untick any of them, and when you later ask about it Camberstack gives you a one-click link that adds it. The <a href="#demo">demo</a> includes a sample GA4 property. <a href="/google-analytics-mcp">More on the Google Analytics tools</a>.</p>
 </div>
 </div></section>
 
@@ -515,7 +515,7 @@ const ASK_FIRST = `<h2>What to ask first</h2>
 </ul>`;
 
 /** The other Google services, for the Ads guides: each has its own page, which the guides otherwise never linked. */
-const OTHER_SERVICES = `<p>The same connection can also read <a href="/google-search-console-mcp">Search Console</a>, <a href="/google-analytics-mcp">Google Analytics 4</a>,
+const OTHER_SERVICES = `<p>The same connection can also read <a href="https://camberstack.com/google-search-console-mcp/">Search Console</a>, <a href="/google-analytics-mcp">Google Analytics 4</a>,
 <a href="/google-merchant-center-mcp">Merchant Center</a> and <a href="https://camberstack.com/google-tag-manager-mcp/">Tag Manager</a>, if you leave their boxes ticked when you sign in.</p>`;
 
 const CAN_CHANGE = `<h2>What it can change</h2>
@@ -947,105 +947,6 @@ ${closer("Pregúntale a ChatGPT sobre tu Google Ads.", `Gratis para una cuenta, 
 }
 
 /**
- * Use-case page for "google search console mcp" (480/mo, rising, low competition; scripts/seo/audits/camberstack.md,
- * 2026-10-10). The Search Console tools are ungated (tools.ts GATED), so they work with no Google Ads account and don't
- * count toward the plan; only paid_organic_overlap needs an Ads account.
- */
-export function searchConsolePage(baseUrl: string): string {
-  const mcpUrl = `${baseUrl}/mcp`;
-  return layout({
-    baseUrl, path: "/google-search-console-mcp", wide: true,
-    title: "Google Search Console MCP server, hosted | Camberstack",
-    description: "A hosted Google Search Console MCP server for Claude, ChatGPT and Cursor. Sign in with Google: no Cloud project, service account or API key. Queries, trends, indexing, and sitemaps you can submit with your approval.",
-    jsonLd: {
-      "@context": "https://schema.org", "@type": "TechArticle",
-      headline: "Google Search Console MCP server", url: `${baseUrl}/google-search-console-mcp`, dateModified: "2026-10-13",
-      author: { "@type": "Organization", name: "Camberstack", url: baseUrl },
-      about: { "@type": "SoftwareApplication", name: "Camberstack", url: baseUrl },
-    },
-    body: `
-${guideHero({
-  kicker: "Free, no Google Ads account needed",
-  title: "Google Search Console MCP server",
-  lede: `Ask your AI assistant how your site is doing in Google Search, and it reads your Search Console data to answer:
-clicks, queries, pages, what's rising or falling, and why a page isn't indexed. Camberstack is hosted, so setup is a Google
-sign-in. It reads by default, and submits sitemaps or changes properties only when you approve a proposal.`,
-  ctas: `<a class="btn btn-lg" href="#setup">Connect Search Console</a><a class="btn btn-lg btn-ghost" href="/tools#search_console_sites">See the tools</a>`,
-  aside: `<figure class="window" aria-label="An example answer, from the demo website">
-<div class="window-bar"><i></i><i></i><i></i><span>Demo website · northwind-plumbing.example</span></div>
-<div class="window-body">
-<p class="said you">Which searches am I on page 2 for?</p>
-<p class="ai">Four searches with real demand where you sit on page 2, over the last 180 days:</p>
-<table class="mini"><tr><th>Search</th><th>Position</th><th>Impressions</th></tr>
-<tr><td>tankless water heater</td><td>14.2</td><td>8,800</td></tr>
-<tr><td>water heater replacement</td><td>11.8</td><td>5,200</td></tr>
-<tr><td>slab leak repair</td><td>18.3</td><td>4,200</td></tr>
-<tr><td>hydro jetting</td><td>12.5</td><td>3,100</td></tr></table>
-<p class="ai">"Water heater replacement" is closest to page 1. Want me to check whether that page is indexed?</p>
-</div>
-</figure>`,
-})}
-${guideBody(`
-<h2>Questions it answers</h2>
-${pairList([
-  [`<em>"How did my site do in Google Search last month, against the month before?"</em>`, "Site totals for both periods: clicks, impressions, CTR, average position"],
-  [`<em>"Which pages lost the most clicks in the last 28 days?"</em>`, "Every query and page compared with the period before: rising, falling, new and lost"],
-  [`<em>"Which searches am I on page 2 for?"</em>`, "Queries in positions 4 to 20, with the clicks a realistic climb would add, and top results whose CTR is low enough to point at the title"],
-  [`<em>"Is /pricing indexed? If not, why?"</em>`, "Google's index record for the page: the coverage reason, last crawl, robots.txt, and the canonical Google chose"],
-  [`<em>"When did Google last read my sitemap?"</em>`, "Each submitted sitemap's last download, URL count, errors and warnings"],
-  [`<em>"Which searches do I pay for that I already rank for?"</em>`, "Your Google Ads search terms joined with your organic queries over the same days (needs a Google Ads account)"],
-], "Reads")}
-<p>Answers come from the Search Console API, so they match what Search Console shows, with its limits: data goes back 16 months,
-the last two or three days are still filling in, and Google leaves rare queries out of per-query rows for privacy. Site totals
-are the complete numbers, so your AI leads with those.</p>
-
-<h2 id="setup">Set it up</h2>
-<p>Connect Camberstack in your AI app (<a href="/google-ads-claude">Claude</a>, <a href="/google-ads-chatgpt">ChatGPT</a>, or any MCP
-client with <code>${mcpUrl}</code>). On Google's sign-in screen, leave the <strong>Search Console</strong> box ticked: it grants
-access to your sites' Search Console (<code>webmasters</code>), nothing else. Then ask <em>"List my Search Console sites"</em> and use a site
-from that list.</p>
-<p>Google's screen also asks for Google Ads access, because Camberstack is a Google Ads tool too. You don't need a Google Ads account
-to use the Search Console tools. Without one, Camberstack offers its demo Ads account and every Search Console tool works on your real sites.</p>
-
-<h2>Domain and URL-prefix properties</h2>
-<p>Search Console treats <code>sc-domain:example.com</code> (a Domain property, verified by DNS, covering every subdomain and
-protocol) and <code>https://www.example.com/</code> (a URL-prefix property) as different sites, with different data. If your AI
-says it has no access to a site you can see in Search Console, it's usually using the other form. The site list shows the exact
-names your login can read.</p>
-
-<h2>Changing sitemaps and properties</h2>
-<p>Ask your AI to submit a sitemap, and it shows you a proposal first. Nothing changes until you approve it, and undo reverses it, except removing a verified
-property, which warns you first. If you connected before Camberstack could make changes, your first one gives you a link that adds them, with no reconnecting.</p>
-
-<h2>What it can't do</h2>
-<ul>
-<li>Request indexing. Google offers no API for requesting indexing of ordinary pages, so you still do that in Search Console. Submitting or resubmitting a sitemap is the closest thing Camberstack can do.</li>
-<li>Verify ownership of a property. It can add a property, but unless you already own its domain in Search Console, you prove ownership there.</li>
-<li>Read the Enhancements reports (rich results, Core Web Vitals) as Search Console's UI shows them. URL inspection includes each page's
-structured-data items and their errors, which covers the same ground one page at a time.</li>
-</ul>
-
-<h2>Compared with running your own</h2>
-<p>Open-source Search Console MCP servers run on your machine and need a Google Cloud project with the Search Console API enabled,
-plus an OAuth client or a service account added as a user on each property. That suits a developer on one laptop. Camberstack
-runs that part for you: one Google sign-in, and it works the same in Claude on the web, on your phone, and in ChatGPT.
-The same connection reads <a href="/google-analytics-mcp">Google Analytics 4</a> and <a href="/google-merchant-center-mcp">Merchant Center</a> too.</p>
-
-<h2>Questions</h2>
-<h3>What does it cost?</h3>
-<p>${serviceCost("Search Console", ", for any number of sites")}</p>
-<h3>Which Search Console permission do I need?</h3>
-<p>Any user of the property can read its performance data. Only the sites your Google login can see in Search Console are listed.</p>
-<h3>Do you store my search data?</h3>
-<p>No. Camberstack fetches it when your AI asks and passes it on; reports and query results aren't kept. Details in the <a href="/privacy">privacy policy</a>.</p>
-`)}
-${closer("Ask your AI how your site is doing in Google Search.", "Included on every plan, Free too. No Google Ads account needed.",
-  `<a class="btn btn-lg" href="/#setup">Connect Search Console</a><a class="btn btn-lg btn-ghost" href="/tools#search_console_sites">See the tools</a>`)}
-`,
-  });
-}
-
-/**
  * Use-case page for "google merchant center mcp" (20/mo avg, 0 → 40 over the year to 2026-09; the per-issue searches such
  * as "price mismatch" or "missing gtin" have no Keyword Planner volume, so they're sections here, not pages of their own.
  * Keyword Planner via the dev connector, 2026-11-04). The hero's numbers are the demo store's (merchant.ts DEMO_PRODUCTS,
@@ -1132,7 +1033,7 @@ products with ad spend needs Ads.</p>
 <h2>Compared with running your own</h2>
 <p>Google's Merchant API needs a Google Cloud project with the API enabled, registered with a Merchant Center account before any call
 works, plus an OAuth client of your own. That suits a developer on one laptop. Camberstack runs that part for you: one Google sign-in,
-and it works the same in Claude on the web, on your phone, and in ChatGPT. The same connection reads <a href="/google-search-console-mcp">Search Console</a>
+and it works the same in Claude on the web, on your phone, and in ChatGPT. The same connection reads <a href="https://camberstack.com/google-search-console-mcp/">Search Console</a>
 and <a href="/google-analytics-mcp">Google Analytics 4</a> too.</p>
 
 <h2>Questions</h2>
@@ -1234,7 +1135,7 @@ to use the Google Analytics tools: every one of them works on your real properti
 enabled, and your own OAuth client or credentials. It reads reports, and can create key events, custom dimensions and annotations once
 you turn writes on. That suits a developer on one laptop. Camberstack is hosted, so you only sign in with Google, it works the
 same in Claude on the web, on your phone and in ChatGPT, and every change is a proposal you approve. It also reads
-your Google Ads, <a href="/google-search-console-mcp">Search Console</a>, <a href="/google-merchant-center-mcp">Merchant Center</a> and <a href="https://camberstack.com/google-tag-manager-mcp/">Tag Manager</a>
+your Google Ads, <a href="https://camberstack.com/google-search-console-mcp/">Search Console</a>, <a href="/google-merchant-center-mcp">Merchant Center</a> and <a href="https://camberstack.com/google-tag-manager-mcp/">Tag Manager</a>
 through the same connection.</p>
 
 <h2>Questions</h2>
@@ -1426,7 +1327,7 @@ building a campaign all still happen in Google Ads by hand.</p>
 <li><strong>Setup is a Google sign-in.</strong> No Cloud project, OAuth client or server. It's in <a href="/google-ads-claude">Claude's connector directory</a> and <a href="/google-ads-chatgpt">ChatGPT's</a>.</li>
 <li><strong>It makes the changes Google's server can't:</strong> negative keywords, budgets, bids and bid strategies, pausing, new Search, Performance Max, Display and YouTube campaigns (created paused), and <a href="/tools">more</a>.</li>
 <li><strong>You approve every change,</strong> and undo reverses it, apart from the few Google can't reverse, which warn you first.</li>
-<li><strong>The same connection reads</strong> <a href="/google-search-console-mcp">Search Console</a>, <a href="/google-analytics-mcp">Google Analytics 4</a>, <a href="/google-merchant-center-mcp">Merchant Center</a> and <a href="https://camberstack.com/google-tag-manager-mcp/">Tag Manager</a>.</li>
+<li><strong>The same connection reads</strong> <a href="https://camberstack.com/google-search-console-mcp/">Search Console</a>, <a href="/google-analytics-mcp">Google Analytics 4</a>, <a href="/google-merchant-center-mcp">Merchant Center</a> and <a href="https://camberstack.com/google-tag-manager-mcp/">Tag Manager</a>.</li>
 </ul>
 
 <h2>For agencies running several platforms</h2>
@@ -1540,7 +1441,7 @@ period, queries and pages, rising and falling queries, near-page-1 opportunities
 searches you pay for that already rank organically. It can also submit, resubmit or remove sitemaps and add or remove properties, through
 proposals you approve (<code>propose_search_console_changes</code>). If you connected before this existed, your first change gives you a link that adds it.
 Camberstack can't request indexing or verify a property; you do those in Search Console.
-<a href="/google-search-console-mcp">More on the Search Console tools</a>.</p>
+<a href="https://camberstack.com/google-search-console-mcp/">More on the Search Console tools</a>.</p>
 
 <h2 id="analytics">Google Analytics 4</h2>
 <p>With the Google Analytics box ticked, your AI can read your GA4 properties: landing pages with engagement and key events, for all
@@ -1950,7 +1851,7 @@ export function robotsTxt(baseUrl: string): string {
 }
 
 /** The indexable pages, in sitemap order. */
-export const SITEMAP_PATHS = ["/", "/docs", "/google-ads-claude", "/google-ads-chatgpt", "/pt/google-ads-chatgpt", "/es/google-ads-chatgpt", "/google-search-console-mcp", "/google-analytics-mcp", "/google-merchant-center-mcp", "/ads-mcp-servers", "/tools", "/changelog", "/about", "/privacy", "/terms"];
+export const SITEMAP_PATHS = ["/", "/docs", "/google-ads-claude", "/google-ads-chatgpt", "/pt/google-ads-chatgpt", "/es/google-ads-chatgpt", "/google-analytics-mcp", "/google-merchant-center-mcp", "/ads-mcp-servers", "/tools", "/changelog", "/about", "/privacy", "/terms"];
 
 /** `lastmod`: each page's own last-changed date (lastmod.ts), never one date for the whole site. */
 export function sitemapXml(baseUrl: string, lastmod: Record<string, string>): string {
@@ -1977,7 +1878,7 @@ export function llmsTxt(baseUrl: string, tools: ToolDoc[]): string {
 - [Pricing](${baseUrl}/#pricing)
 - [Connect Google Ads to Claude (guide with a worked example)](${baseUrl}/google-ads-claude)
 - [Connect Google Ads to ChatGPT (step-by-step guide)](${baseUrl}/google-ads-chatgpt)
-- [Google Search Console MCP (works without a Google Ads account)](${baseUrl}/google-search-console-mcp)
+- [Google Search Console MCP (works without a Google Ads account)](https://camberstack.com/google-search-console-mcp/)
 - [Google Analytics MCP, GA4 (works without a Google Ads account)](${baseUrl}/google-analytics-mcp)
 - [Google Merchant Center MCP (works without a Google Ads account)](${baseUrl}/google-merchant-center-mcp)
 - [Google Tag Manager MCP (works without a Google Ads account)](https://camberstack.com/google-tag-manager-mcp/)

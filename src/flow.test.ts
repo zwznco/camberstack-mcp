@@ -20,7 +20,7 @@ import { PUBLIC_GTM_CHANGES } from "./gtm-changes.js";
 import { PUBLIC_MC_CHANGES } from "./merchant-changes.js";
 import { SERVER_VERSION, servicesOf } from "./tools.js";
 import { CHANGELOG } from "./changelog.js";
-import { adsMcpServersPage, chatgptGuidePage, claudeGuidePage, docsPage, geminiGuidePage, homePage, llmsTxt, merchantCenterPage, plansPage, searchConsolePage } from "./pages.js";
+import { adsMcpServersPage, chatgptGuidePage, claudeGuidePage, docsPage, geminiGuidePage, homePage, llmsTxt, merchantCenterPage, plansPage } from "./pages.js";
 import { parseCapFrom, parseChangeCap, servicesAnd, servicesOr, setAgency75, setChangeCap, setDailyAds } from "./plans.js";
 import { CATALOG_QUERY } from "./gaql.js";
 import { reportBug } from "./sentry.js";
@@ -3663,13 +3663,16 @@ describe("OAuth + MCP end to end", () => {
     expect(await r.text()).toBe("tok_test_123");
   });
 
-  it("serves the Search Console page, listed and linked", async () => {
-    const r = await fetch(`${base}/google-search-console-mcp`);
-    expect(r.status).toBe(200);
-    expect(await r.text()).toContain("<h1>Google Search Console MCP server</h1>");
-    expect(await (await fetch(`${base}/sitemap.xml`)).text()).toContain(`${base}/google-search-console-mcp`);
-    expect(await (await fetch(`${base}/llms.txt`)).text()).toContain(`${base}/google-search-console-mcp`);
-    expect(await (await fetch(`${base}/`)).text()).toContain('href="/google-search-console-mcp"');
+  it("redirects the guides that moved to camberstack.com, and links them there", async () => {
+    for (const path of ["/google-search-console-mcp", "/google-tag-manager-mcp"]) {
+      const moved = `https://camberstack.com${path}/`;
+      const r = await fetch(`${base}${path}`, { redirect: "manual" });
+      expect(r.status).toBe(301);
+      expect(r.headers.get("location")).toBe(moved);
+      expect(await (await fetch(`${base}/sitemap.xml`)).text()).not.toContain(path);
+      expect(await (await fetch(`${base}/llms.txt`)).text()).toContain(moved);
+      expect(await (await fetch(`${base}/`)).text()).toContain(`href="${moved}"`);
+    }
   });
 
   it("serves the Merchant Center page, listed and linked", async () => {
@@ -3689,7 +3692,7 @@ describe("OAuth + MCP end to end", () => {
     expect(await (await fetch(`${base}/llms.txt`)).text()).toContain(`${base}/google-analytics-mcp`);
     for (const path of ["/", "/google-ads-claude", "/google-ads-chatgpt", "/docs"]) {
       const html = await (await fetch(`${base}${path}`)).text();
-      for (const link of ["/google-analytics-mcp", "/google-search-console-mcp", "/google-merchant-center-mcp"]) expect(html, `${path} → ${link}`).toContain(`href="${link}"`);
+      for (const link of ["/google-analytics-mcp", "https://camberstack.com/google-search-console-mcp/", "/google-merchant-center-mcp"]) expect(html, `${path} → ${link}`).toContain(`href="${link}"`);
     }
   });
 
@@ -4216,7 +4219,7 @@ describe("OAuth + MCP end to end", () => {
 
   it("says nothing on any page, with the change cap off or on, that the live Free plan makes untrue", () => {
     const render = () => [homePage("https://x.test"), claudeGuidePage("https://x.test"), chatgptGuidePage("https://x.test"), geminiGuidePage("https://x.test"),
-      searchConsolePage("https://x.test"), merchantCenterPage("https://x.test"), adsMcpServersPage("https://x.test"), docsPage("https://x.test"), plansPage("https://x.test"), llmsTxt("https://x.test", [])].join("\n");
+      merchantCenterPage("https://x.test"), adsMcpServersPage("https://x.test"), docsPage("https://x.test"), plansPage("https://x.test"), llmsTxt("https://x.test", [])].join("\n");
     const off = render();
     setChangeCap(10);
     let on: string;
