@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import * as sentry from "./sentry.js";
 import { NotGrantedError } from "./google.js";
 import { DEMO_MERCHANT, DemoMerchant, MerchantClient, oneRowPerOffer, listMerchantAccounts, merchantReport, productIssues, type Merchant } from "./merchant.js";
 import { toolCatalog } from "./tools.js";
@@ -79,18 +80,90 @@ describe("MerchantClient", () => {
       if (u.endsWith("/businessInfo")) return json({ phone: { number: "+1" } });
       return json({ accountIssues: [{ title: "Missing return policy", severity: "ERROR" }] });
     });
-    expect((await m.accountIssues("5")).map((i) => [i.title, i.severity])).toEqual([
+    expect((await m.accountIssues("5")).issues.map((i) => [i.title, i.severity])).toEqual([
       ["Missing return policy", "ERROR"], ["Misrepresentation", "ERROR"], ["Missing business address", "WARNING"]]);
   });
 
   it("still answers with the listed issues when the render and Business info calls fail", async () => {
     const m = client((u) => (u.includes("/issues?") ? json({ accountIssues: [{ title: "A", severity: "ERROR" }] }) : json({ error: { code: 500, message: "x" } }, 500)));
-    expect(await m.accountIssues("5")).toEqual([{ title: "A", severity: "ERROR" }]);
+    expect(await m.accountIssues("5")).toEqual({ issues: [{ title: "A", severity: "ERROR" }], skipped: ["Merchant Center's own diagnostics", "the business address"] });
   });
 
   it("doesn't flag the address when Business info has one", async () => {
     const m = client((u) => (u.endsWith("/businessInfo") ? json({ address: { regionCode: "US" } }) : json({})));
-    expect(await m.accountIssues("5")).toEqual([]);
+    expect(await m.accountIssues("5")).toEqual({ issues: [], skipped: [] });
+  });
+
+  describe("account issues across single-product lookups", () => {
+    afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); });
+    /** Counts account-level reads; `render` answers renderaccountissues. */
+    const counting = (render: () => Response = () => json({})) => {
+      const n = { listed: 0, render: 0 };
+      const f = (async (u: string) => {
+        if (u.includes(":renderaccountissues")) { n.render++; return render(); }
+        if (u.includes("/issues?")) { n.listed++; return json({ accountIssues: [{ title: "A", severity: "ERROR" }] }); }
+        if (u.endsWith("/businessInfo")) return json({ address: { regionCode: "US" } });
+        if (u.includes("reports:search")) return json({ results: [{ productView: { id: "en~US~a", offerId: "a", languageCode: "en", feedLabel: "US" } }] });
+        return json({ productAttributes: { title: "T" } });
+      }) as unknown as typeof fetch;
+      return { n, f };
+    };
+    const quota = () => json({ error: { code: 429, message: "Daily request quota exceeded. Please reduce number of requests." } }, 429);
+
+    it("reads them once for many products, across sessions and in parallel, but not across users", async () => {
+      const { n, f } = counting(), cache = new Map();
+      const as = (user: string) => new MerchantClient(async () => "t", () => null, f, undefined, cache, user);
+      await Promise.all([1, 2, 3].map(() => productIssues(as("u1"), "5", { offer_id: "a", examples: 5 })));
+      await productIssues(as("u1"), "5", { offer_id: "a", examples: 5 });
+      expect(n).toEqual({ listed: 1, render: 1 });
+      await productIssues(as("u2"), "5", { offer_id: "a", examples: 5 });
+      expect(n).toEqual({ listed: 2, render: 2 });
+    });
+
+    it("reads fresh for the whole account, and after ten minutes", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const { n, f } = counting();
+      const m = new MerchantClient(async () => "t", () => null, f);
+      await m.accountIssues("5", true);
+      await m.accountIssues("5");
+      expect(n.render).toBe(2);
+      await m.accountIssues("5", true);
+      expect(n.render).toBe(2);
+      vi.setSystemTime(Date.now() + 11 * 60_000);
+      await m.accountIssues("5", true);
+      expect(n.render).toBe(3);
+    });
+
+    it("says when the quota ran out, without retrying each product or reporting a bug", async () => {
+      const report = vi.spyOn(sentry, "reportError").mockImplementation(() => {});
+      const { n, f } = counting(quota);
+      const m = new MerchantClient(async () => "t", () => null, f);
+      for (let i = 0; i < 2; i++) {
+        const r = await productIssues(m, "5", { offer_id: "a", examples: 5 });
+        expect(r.account_issues).toEqual([{ title: "A", severity: "ERROR" }]);
+        expect(r).toMatchObject({ account_issues_note: expect.stringMatching(/own diagnostics[\s\S]*may be missing some/) });
+      }
+      expect(n.render).toBe(1);
+      expect(report).not.toHaveBeenCalled();
+    });
+
+    it("reports any other failure, and tries again on the next product", async () => {
+      const report = vi.spyOn(sentry, "reportError").mockImplementation(() => {});
+      const { n, f } = counting(() => json({ error: { code: 400, message: "x" } }, 400));
+      const m = new MerchantClient(async () => "t", () => null, f);
+      await m.accountIssues("5", true);
+      await m.accountIssues("5", true);
+      expect(n.render).toBe(2);
+      expect(report).toHaveBeenCalledTimes(2);
+    });
+
+    it("doesn't keep a failed read", async () => {
+      let fail = true;
+      const m = client((u) => (u.includes("/issues?") && fail ? json({ error: { code: 403, message: "no" } }, 403) : json({ address: {} })));
+      await expect(m.accountIssues("5", true)).rejects.toThrow(/403/);
+      fail = false;
+      expect((await m.accountIssues("5", true)).issues).toEqual([]);
+    });
   });
 
   it("points a report on an advanced account at its sub-accounts", async () => {
@@ -141,7 +214,7 @@ describe("Merchant Center tools on the demo account", () => {
   });
 
   it("keeps a product's issues when its data can't be read, and says why", async () => {
-    const m: Merchant = { ...demo, accountIssues: async () => [], search: (id, q, n) => demo.search(id, q, n), productKeys: (id, o) => demo.productKeys(id, o),
+    const m: Merchant = { ...demo, accountIssues: async () => ({ issues: [], skipped: [] }), search: (id, q, n) => demo.search(id, q, n), productKeys: (id, o) => demo.productKeys(id, o),
       product: async () => { throw new Error("Merchant API 404: product not found."); } } as Merchant;
     const r = await productIssues(m, DEMO_MERCHANT, { offer_id: "NW-GD-34", examples: 5 }) as any;
     expect(r.products).toHaveLength(1);
@@ -149,7 +222,7 @@ describe("Merchant Center tools on the demo account", () => {
   });
 
   it("offers the demo account when the login has none", async () => {
-    const none: Merchant = { accounts: async () => [], accountIssues: async () => [], search: async () => ({ rows: [], truncated: false }) };
+    const none: Merchant = { accounts: async () => [], accountIssues: async () => ({ issues: [], skipped: [] }), search: async () => ({ rows: [], truncated: false }) };
     expect((await listMerchantAccounts(none)).accounts[0]!.account_id).toBe(DEMO_MERCHANT);
   });
 });

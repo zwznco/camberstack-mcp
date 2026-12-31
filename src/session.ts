@@ -16,7 +16,7 @@ import {
 } from "./google.js";
 import { AGENCY_LOGINS, PRO_LOGINS, ACCOUNT_CHOICE_PREFIX, ACCOUNT_WINDOW_DAYS, CHANGE_LIMIT_PREFIX, DAILY_LIMIT_PREFIX, dailyAds, freeDailyAds, utcDay, FREE_TOOLS, PLUS_FEATURE_PREFIX, PLUS_TOOLS, TREND_REPORT, changeCap, changeCapFrom, freeChanges, AGENCY_PRICE_LABEL, AGENCY75_ACCOUNTS, AGENCY75_PRICE_LABEL, PLAN_LIMIT_PREFIX, PLUS_ACCOUNTS, PLUS_PRICE_LABEL, PRO_PRICE_LABEL, SwitchNotice, accountsLabel, dateLabel, isPaid, payingSql, poolOf, planLabel, type Plan, type Pool } from "./plans.js";
 import { AnalyticsClient, DEMO_PROPERTY, DemoAnalytics, routedAnalytics, type Analytics } from "./ga4.js";
-import { oneRowPerOffer, DEMO_MERCHANT, DemoMerchant, MerchantClient, OverrideStore, routedMerchant, type Merchant, type MerchantAccount } from "./merchant.js";
+import { oneRowPerOffer, DEMO_MERCHANT, DemoMerchant, MerchantClient, OverrideStore, routedMerchant, type Merchant, type MerchantAccount, type IssueCache } from "./merchant.js";
 import { McChangeSchema, isMcTarget, resolveMcChange, writeMc, type McChange, type McOp, type McResolved } from "./merchant-changes.js";
 import { GA_TARGET, GaChangeSchema, gaInverseAfterApply, gaNoteAfterApply, resolveGaChange, writeGa, type GaChange, type GaOp, type GaResolved } from "./ga4-changes.js";
 import { GTM_TARGET, GtmChangeSchema, orderGtmChanges, gtmInverseAfterApply, gtmNoteAfterApply, resolveGtmChange, writeGtm, type GtmChange, type GtmOp, type GtmResolved } from "./gtm-changes.js";
@@ -302,6 +302,9 @@ const TEAM_NOTE = `Pro includes ${PRO_LOGINS} logins and Agency ${AGENCY_LOGINS}
 /** Tools that take an account but never pass the plan gate (checkAccount): nothing may stand between a user and undoing a change. */
 const UNGATED = ["change_history", "undo_changes", "billing"];
 
+/** Outlives the session, which is made anew for each request. */
+const merchantIssues: IssueCache = new Map();
+
 export class UserSession {
   readonly ads: Ads;
   readonly sc: ResolvingSearchConsole;
@@ -327,7 +330,7 @@ export class UserSession {
     this.ga = routedAnalytics(deps.gaFactory?.(user)
       ?? new AnalyticsClient(() => this.googleAccessToken(), link("analytics")), new DemoAnalytics(deps.db, user.id));
     this.merchant = routedMerchant(deps.merchantFactory?.(user)
-      ?? new MerchantClient(() => this.googleAccessToken(), link("merchant-center"), fetch, new OverrideStore(deps.db)), new DemoMerchant(deps.db, user.id));
+      ?? new MerchantClient(() => this.googleAccessToken(), link("merchant-center"), fetch, new OverrideStore(deps.db), merchantIssues, user.id), new DemoMerchant(deps.db, user.id));
     this.gtm = routedTagManager(deps.gtmFactory?.(user) ?? new GtmClient(() => this.googleAccessToken(), link("tag-manager")), new DemoTagManager(deps.db, user.id));
   }
 

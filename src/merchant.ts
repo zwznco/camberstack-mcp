@@ -27,6 +27,12 @@ const DEMO_NOTE = "Sample data from Camberstack's demo Merchant Center account (
 const MAX_SCAN = 20_000;
 
 export interface MerchantAccount { account_id: string; name: string; test_account?: boolean }
+/** Account-level issues, and which optional checks Google didn't answer (so an empty list isn't read as "no issues"). */
+export interface AccountIssues { issues: any[]; skipped: string[] }
+/** Account issues by user and account, for single-product lookups (MerchantClient.accountIssues). */
+export type IssueCache = Map<string, { at: number; result: Promise<AccountIssues> }>;
+/** How long single-product lookups reuse an account's issues. */
+const ISSUES_TTL_MS = 10 * 60_000;
 export interface SearchResult { rows: Record<string, unknown>[]; truncated: boolean }
 /** What names a product across Merchant Center's data sources. */
 export interface ProductKey { offerId: string; contentLanguage: string; feedLabel: string }
@@ -97,8 +103,8 @@ export class OverrideStore {
 /** The Merchant API calls the tools make; the demo account answers the same ones. */
 export type Merchant = {
   accounts(): Promise<MerchantAccount[]>;
-  /** Account-level issues (Merchant Center's "needs attention" list). */
-  accountIssues(accountId: string): Promise<any[]>;
+  /** Account-level issues (Merchant Center's "needs attention" list). `reuse`: an answer from the last ten minutes will do. */
+  accountIssues(accountId: string, reuse?: boolean): Promise<AccountIssues>;
   /** An MCQL query's rows (the queried view's object), up to maxRows. */
   search(accountId: string, query: string, maxRows: number): Promise<SearchResult>;
   /** The products with this offer_id (one per feed language and label). */
@@ -129,7 +135,7 @@ function merchantFix(status: number, msg: string): string {
 /** One user's view of the Merchant API. */
 export class MerchantClient implements Merchant {
   constructor(private accessToken: () => Promise<string>, private grantLink: () => string | null, private f: typeof fetch = fetch,
-    private store = new OverrideStore()) {}
+    private store = new OverrideStore(), private issueCache: IssueCache = new Map(), private userId = "") {}
 
   private async call(path: string, body?: object, method = body ? "POST" : "GET"): Promise<any> {
     const res = await fetchGoogle(this.f, `${API}/${path}`, {
@@ -160,14 +166,43 @@ export class MerchantClient implements Merchant {
    * Account-level issues from three places, since none covers what Merchant Center's "Needs attention" shows on its own:
    * accounts.issues, the issue-resolution render (Merchant Center's own diagnostics), and Business info (a missing
    * business address appeared in the UI while accounts.issues returned nothing, 2026-11-14). Only the first is required:
-   * if the other two fail they're reported, and the issues list still answers.
+   * if the other two fail they're named in `skipped`, and the issues list still answers.
+   *
+   * Google counts the render against the inspected account's own daily quota, whoever asks. On 2026-12-31 an AI going
+   * through one store product by product spent it in about 250 lookups, each re-reading the same account issues. So
+   * lookups of one product pass `reuse`; the whole-account check always reads fresh, and refreshes what they reuse.
    */
-  async accountIssues(accountId: string): Promise<any[]> {
-    const extra = <T>(what: string, p: Promise<T>) => p.catch((e) => { console.warn(`merchant ${what}: ${(e as Error).message}`); reportError(e, `merchant:${what}`); return null; });
+  async accountIssues(accountId: string, reuse = false): Promise<AccountIssues> {
+    const key = `${this.userId}\u0000${accountId}`, t = Date.now();
+    const had = this.issueCache.get(key);
+    if (reuse && had && t - had.at < ISSUES_TTL_MS) return had.result;
+    for (const [k, v] of this.issueCache) if (t - v.at >= ISSUES_TTL_MS) this.issueCache.delete(k);
+    // The promise is kept, not its result, so parallel lookups share one read.
+    let retryable = false;
+    const entry = { at: t, result: this.readAccountIssues(accountId, () => { retryable = true; }) };
+    this.issueCache.set(key, entry);
+    const drop = () => { if (this.issueCache.get(key) === entry) this.issueCache.delete(key); };
+    try {
+      const r = await entry.result;
+      if (retryable) drop();
+      return r;
+    } catch (e) { drop(); throw e; }
+  }
+
+  /** `onRetryable`: an optional check failed on something other than quota, so the next lookup should try again. */
+  private async readAccountIssues(accountId: string, onRetryable: () => void): Promise<AccountIssues> {
+    const skipped: string[] = [];
+    const extra = <T>(what: string, label: string, p: Promise<T>) => p.catch((e) => {
+      console.warn(`merchant ${what}: ${(e as Error).message}`);
+      skipped.push(label);
+      // A used-up quota is the account's situation, not a bug: logged, not reported.
+      if (!(e instanceof MerchantApiError && e.status === 429)) { onRetryable(); reportError(e, `merchant:${what}`); }
+      return null;
+    });
     const [listed, rendered, info] = await Promise.all([
       this.listedIssues(accountId),
-      extra("renderaccountissues", this.call(`issueresolution/v1/accounts/${accountId}:renderaccountissues?languageCode=en-US`, {})),
-      extra("businessInfo", this.call(`accounts/v1/accounts/${accountId}/businessInfo`)),
+      extra("renderaccountissues", "Merchant Center's own diagnostics", this.call(`issueresolution/v1/accounts/${accountId}:renderaccountissues?languageCode=en-US`, {})),
+      extra("businessInfo", "the business address", this.call(`accounts/v1/accounts/${accountId}/businessInfo`)),
     ]);
     const out = [...listed];
     const seen = new Set(out.map((i) => String(i.title ?? "").toLowerCase()));
@@ -181,7 +216,7 @@ export class MerchantClient implements Merchant {
       out.push({ title: "Missing business address", severity: "WARNING",
         detail: "Business info has no business address. Add it in Merchant Center (Settings, then Business info)." });
     }
-    return out;
+    return { issues: out, skipped };
   }
 
   private async listedIssues(accountId: string): Promise<any[]> {
@@ -293,7 +328,7 @@ export class MerchantClient implements Merchant {
 export function routedMerchant(google: Merchant, demo: Merchant): Merchant {
   return {
     accounts: () => google.accounts(),
-    accountIssues: (id) => (id === DEMO_MERCHANT ? demo.accountIssues(id) : google.accountIssues(id)),
+    accountIssues: (id, reuse) => (id === DEMO_MERCHANT ? demo.accountIssues(id) : google.accountIssues(id, reuse)),
     search: (id, q, n) => (id === DEMO_MERCHANT ? demo.search(id, q, n) : google.search(id, q, n)),
     productKeys: (id, o) => (id === DEMO_MERCHANT ? demo.productKeys(id, o) : google.productKeys(id, o)),
     product: (id, k) => (id === DEMO_MERCHANT ? demo.product(id, k) : google.product(id, k)),
@@ -378,17 +413,19 @@ const rank = (s: string) => { const i = SEVERITY_ORDER.indexOf(s); return i < 0 
 export async function productIssues(m: Merchant, accountId: string, o: { offer_id?: string; examples: number }) {
   const query = (offer?: string) => m.search(accountId,
     `SELECT id, offer_id, title, aggregated_reporting_context_status, item_issues FROM product_view${offer ? ` WHERE offer_id = '${offer}'` : ""}`, MAX_SCAN);
-  let [accountIssues, products] = await Promise.all([m.accountIssues(accountId), query(o.offer_id)]);
+  let [account, products] = await Promise.all([m.accountIssues(accountId, !!o.offer_id), query(o.offer_id)]);
   if (o.offer_id && !products.rows.length) {
     const exact = await offerIdIgnoringCase(m, accountId, o.offer_id);
     if (exact) products = await query(exact);
   }
-  const account_issues = accountIssues.map((i) => ({ title: i.title, severity: i.severity, ...(i.detail ? { detail: i.detail } : {}),
+  const account_issues = account.issues.map((i) => ({ title: i.title, severity: i.severity, ...(i.detail ? { detail: i.detail } : {}),
     ...(i.documentationUri ? { documentation: i.documentationUri } : {}) }));
+  const account_note = account.skipped.length ? { account_issues_note: `Google didn't answer for ${account.skipped.join(" or ")} just now, so account_issues may be `
+    + "missing some. Don't tell the user the account has no other issues; Merchant Center's Needs attention page shows them all." } : {};
   if (o.offer_id) {
     if (!products.rows.length) throw new Error(`No product with offer_id ${o.offer_id} in account ${accountId}. offer_id is the merchant's own product ID, as in the feed.`);
     const product_data = await productData(m, accountId, String((products.rows[0] as { offerId?: unknown }).offerId ?? o.offer_id));
-    return { account_id: accountId, ...demoNote(accountId), account_issues, products: products.rows, ...product_data };
+    return { account_id: accountId, ...demoNote(accountId), account_issues, ...account_note, products: products.rows, ...product_data };
   }
   const status_counts: Record<string, number> = {};
   type IssueGroup = { code: string; attribute?: string; severity: string; resolution?: string; products: number; examples: { offer_id: string; title: string }[] };
@@ -409,7 +446,7 @@ export async function productIssues(m: Merchant, accountId: string, o: { offer_i
   }
   const issues = [...byIssue.values()].sort((a, b) => rank(a.severity) - rank(b.severity) || b.products - a.products);
   return {
-    account_id: accountId, ...demoNote(accountId), account_issues,
+    account_id: accountId, ...demoNote(accountId), account_issues, ...account_note,
     products_checked: products.rows.length, ...(products.truncated ? { partial: `Only the first ${MAX_SCAN} products were checked.` } : {}),
     status_counts, issues,
   };
@@ -531,7 +568,7 @@ export class DemoMerchant implements Merchant {
   constructor(db?: DB, userId?: string) { this.store = new OverrideStore(db); this.acct = `demo:${userId ?? "anon"}`; }
 
   async accounts() { return []; }
-  async accountIssues() { return DEMO_ACCOUNT_ISSUES; }
+  async accountIssues() { return { issues: DEMO_ACCOUNT_ISSUES, skipped: [] }; }
 
   private key = (offerId: string): ProductKey => ({ offerId, contentLanguage: "en", feedLabel: "US" });
   /** The demo's products, plus the ones this user created, with this user's overrides applied. */

@@ -497,7 +497,7 @@ beforeAll(async () => {
     ({ app, billing, grants, deps } = createApp({ ...cfg, baseUrl: base, adminUrl: base.replace("localhost", "127.0.0.1"), openaiAppsChallenge: "tok_test_123",
       conversions: { opsUrl: "http://operations.test/v1/conversions", opsKey: "crk_ours", actionId: "555" } }, db, { fetch: googleFetch, analyticsFetch, stripeFetch, adsConversionFetch, adsFactory: () => ads as any, scFactory: () => sc, gaFactory: (u) => ({ summaries: () => ga.summaries(u.id), runReport: () => ga.runReport(), admin: (m, p, b) => ga.admin(m, p, b) }),
         merchantFactory: (u) => ({ accounts: async () => { throw new NotGrantedError("merchant-center", grants.link("merchant-center", u.id)); },
-          accountIssues: async () => [], search: async () => ({ rows: [], truncated: false }) }) }));
+          accountIssues: async () => ({ issues: [], skipped: [] }), search: async () => ({ rows: [], truncated: false }) }) }));
     const s = app.listen(Number(new URL(base).port), () => resolve(s));
   });
 });
