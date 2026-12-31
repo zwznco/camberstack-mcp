@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { adCopyOf, adWording, bidStrategyChanges, flaggedWording, keywordUrlOverrides, looksLegal, samePage, shortCalls, stoppedConversions } from "./checks.js";
+import { adCopyOf, adWording, bidStrategyChanges, flaggedWording, keywordUrlOverrides, looksLegal, quietConversions, samePage, shortCalls, stoppedConversions } from "./checks.js";
 
 const ad = (group: string, urls: string[], headlines: string[] = [], id = "9") =>
   ({ adGroup: { id: group, name: `AG ${group}` }, campaign: { name: "Search" },
@@ -52,6 +52,33 @@ describe("conversions that stopped", () => {
     ], [count("1", 3), count("1", 2), count("2", 9), count("3", 1)], "2026-11-17");
     expect([...out.names]).toEqual(["Lead form"]);
     expect((out.out as any).conversions_stopped.actions[0]).toMatchObject({ type: "lead form submit", last_conversion: "2026-10-20", conversions_last_90_days: 5 });
+  });
+});
+
+describe("primary conversions quiet for 30 days", () => {
+  const action = (name: string, last?: string, primary = true) => ({ conversionAction: { name, primaryForGoal: primary }, metrics: last ? { conversionLastConversionDate: last } : {} });
+  const spent = [{ metrics: { costMicros: "12340000", clicks: "40" } }], none = new Set<string>(), today = "2026-12-31";
+  it("is a problem only when the account spends and no primary action records", () => {
+    const r = quietConversions([action("Form"), action("Old", "2026-10-01"), action("Secondary", "2026-12-30", false)], none, spent, today) as any;
+    expect(Object.keys(r)).toEqual(["no_primary_conversions_for_30_days"]);
+    expect(r.no_primary_conversions_for_30_days).toMatchObject({ cost_last_30_days: 12.34, clicks_last_30_days: 40,
+      actions: [{ name: "Form", last_conversion: "never" }, { name: "Old", last_conversion: "2026-10-01" }], note: expect.stringContaining("call conversion_tracking with days 30") });
+  });
+  it("is a cleanup when another primary action records, spend read or not", () => {
+    for (const spend of [spent, [], null]) {
+      const r = quietConversions([action("Form"), action("Purchase", "2026-12-30")], none, spend, today) as any;
+      expect(Object.keys(r)).toEqual(["some_primary_conversions_quiet"]);
+      expect(r.some_primary_conversions_quiet.recorded_in_last_30_days).toEqual(["Purchase"]);
+      expect(r.some_primary_conversions_quiet.note).not.toMatch(/bids or budgets/);
+    }
+  });
+  it("expects silence without spend, and doesn't guess when the spend read failed", () => {
+    expect(Object.keys(quietConversions([action("Form")], none, [], today))).toEqual(["primary_conversions_quiet_no_spend"]);
+    expect(Object.keys(quietConversions([action("Form")], none, null, today))).toEqual(["primary_conversions_quiet_for_30_days"]);
+  });
+  it("leaves out what conversions_stopped names, and says nothing when all record", () => {
+    expect(quietConversions([action("Form", "2026-11-01")], new Set(["Form"]), spent, today)).toEqual({});
+    expect(quietConversions([action("Form", "2026-12-01")], none, spent, today)).toEqual({});
   });
 });
 

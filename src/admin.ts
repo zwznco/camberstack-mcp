@@ -379,6 +379,8 @@ const previewOf = (flags: string | null | undefined) => flags?.split(",").find((
 /** What each check found, for the Checks card. */
 const CHECK_LABELS: Record<string, string> = {
   conversions_stopped: "Conversions stopped", primary_conversions_quiet_for_30_days: "Primary conversions quiet 30 days",
+  no_primary_conversions_for_30_days: "Spending, no primary conversions 30 days", some_primary_conversions_quiet: "Some primary conversions quiet",
+  primary_conversions_quiet_no_spend: "Conversions quiet, no spend",
   short_calls_not_counted: "Short calls not counted", keyword_urls_override_ads: "Keyword URL overrides the ad's",
   bid_strategy_changes_last_30_days: "Bid strategy changed", attorney_advertising_wording: "Legal wording in live ads",
   wording_review: "Legal wording in a proposal", ads_with_policy_problems: "Ads with policy problems",

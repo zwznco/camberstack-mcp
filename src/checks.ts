@@ -118,6 +118,46 @@ export function stoppedConversions(actionRows: any[], countRows: any[], today: s
     note: `Each was recording conversions, then none for ${STOPPED_DAYS}+ days. Check the form, tag or import behind it before blaming the ads: conversion_tracking gives the steps that fix each one.` } } };
 }
 
+// ---------------------------------------------------------------- primary conversions quiet for 30 days
+
+const QUIET_DAYS = 30;
+/** What the account spent in the window: a quiet conversion on an account that isn't advertising isn't a problem. */
+export const spendQuery = (from: string, to: string) => `SELECT metrics.cost_micros, metrics.clicks FROM customer WHERE segments.date BETWEEN '${from}' AND '${to}'`;
+
+/**
+ * Enabled primary conversion actions with no conversion in 30 days, leaving out those conversions_stopped already names.
+ * One warning covered three different accounts until 2026-12-31, and one unused action among working ones raised it on 88% of
+ * them. The keys land in tool_calls.flags, so the logs say which case it was:
+ *   no_primary_conversions_for_30_days     spending, and no primary action recorded anything: the one that matters
+ *   some_primary_conversions_quiet         another primary action is recording: worth a cleanup at most
+ *   primary_conversions_quiet_no_spend     none recorded, but no ad spend either: expected
+ *   primary_conversions_quiet_for_30_days  none recorded and the spend couldn't be read (spendRows null)
+ */
+export function quietConversions(actionRows: any[], stopped: Set<string>, spendRows: any[] | null, today: string) {
+  // Google leaves the date out for an action that has never had a conversion.
+  const cutoff = new Date(Date.parse(today) - QUIET_DAYS * 86400_000).toISOString().slice(0, 10);
+  const primary = actionRows.filter((r) => r.conversionAction?.primaryForGoal);
+  const isQuiet = (r: any) => !(r.metrics?.conversionLastConversionDate >= cutoff);
+  const actions = primary.filter((r) => isQuiet(r) && !stopped.has(r.conversionAction.name))
+    .map((r) => ({ name: r.conversionAction.name as string, last_conversion: (r.metrics?.conversionLastConversionDate ?? "never") as string }));
+  if (!actions.length) return {};
+  const recording = primary.filter((r) => !isQuiet(r)).map((r) => r.conversionAction.name as string);
+  if (recording.length) return { some_primary_conversions_quiet: { actions, recorded_in_last_30_days: recording.slice(0, CHECK_EXAMPLES),
+    note: `These recorded nothing in ${QUIET_DAYS} days while other primary conversions did, so this alone doesn't mean tracking is broken. `
+      + `Mention it as a possible cleanup: if the business no longer uses one, it can stop being a goal; if it should be recording, conversion_tracking gives the steps.` } };
+  const steps = `call conversion_tracking with days ${QUIET_DAYS}: its fix gives the steps for each action, naming the change to propose `
+    + `(repair the tag, form or import, or stop bidding on an action the business no longer uses).`;
+  if (!spendRows) return { primary_conversions_quiet_for_30_days: { actions,
+    note: `No primary conversion recorded anything in ${QUIET_DAYS} days; the account's spend couldn't be read. If it is advertising, ${steps}` } };
+  const cost = spendRows.reduce((t, r) => t + Number(r.metrics?.costMicros ?? 0), 0) / 1e6;
+  const clicks = spendRows.reduce((t, r) => t + Number(r.metrics?.clicks ?? 0), 0);
+  if (!(cost > 0)) return { primary_conversions_quiet_no_spend: { actions,
+    note: `No ad spend in the last ${QUIET_DAYS} days, so no conversions is expected and not a sign of broken tracking. Worth checking with conversion_tracking before ads start again.` } };
+  return { no_primary_conversions_for_30_days: { actions, cost_last_30_days: Math.round(cost * 100) / 100, clicks_last_30_days: clicks,
+    note: `The account spent money and no primary conversion recorded anything in ${QUIET_DAYS} days: tracking may be broken, or there were no sales or leads. `
+      + `Before changing bids or budgets, ${steps}` } };
+}
+
 // ---------------------------------------------------------------- short calls
 
 /**

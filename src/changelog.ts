@@ -6,6 +6,7 @@
 export interface Release { version: string; date: string; summary: string; items?: string[] }
 
 export const CHANGELOG: Release[] = [
+  { version: "0.63.2", date: "2026-12-31", summary: "The account overview is more careful about conversions that have gone quiet. It now treats them as a problem only when your account spent money and none of your primary conversions recorded anything in 30 days. If others did record, it mentions the quiet ones as a possible cleanup, and if you had no ad spend it says that is expected." },
   { version: "0.63.1", date: "2026-12-31", summary: "Checking many Merchant Center products one by one no longer uses up Google's daily limit on your store's account checks: your AI's lookups now share one read of the account's issues for up to ten minutes. And when Google doesn't answer one of those checks, your AI is told the list may be incomplete, instead of seeing nothing wrong." },
   { version: "0.63.0", date: "2026-12-28", summary: "Disconnecting Camberstack now cancels your paid plan too. You keep it to the end of the period you paid for, and it won't renew. If you connect again before then and want to keep it, turn renewal back on under Manage billing. Removing our access at Google, instead of on your account page, doesn't cancel a plan." },
   { version: "0.62.3", date: "2026-12-28", summary: "The Conversion Linker change now tells your AI when you don't need one: a Google tag on every page already does its job." },

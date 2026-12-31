@@ -31,7 +31,7 @@ import { CATALOG_QUERY, FIELD_COLUMNS, catalog, checkGaql, fieldQuery, queryShap
 import { reportBug, reportError } from "./sentry.js";
 import { CRITERIA_QUERY, campaignMarket, chooseTarget, closeVariantGroups, describeTarget, resolveLanguage, resolveLocations, type PlanTarget, type Search } from "./keyword-target.js";
 import { markNoted, takeNote, type NoteVia } from "./result-notes.js";
-import { CONVERSION_ACTIONS_QUERY, KEYWORD_URLS_QUERY, LIVE_ADS_QUERY, adCopyOf, adWording, bidStrategyChanges, callsQuery, campaignChangesQuery, conversionCountsQuery, flaggedWording, keywordUrlOverrides, looksLegal, shortCalls, stoppedConversions, WORDING_NOTE } from "./checks.js";
+import { CONVERSION_ACTIONS_QUERY, KEYWORD_URLS_QUERY, LIVE_ADS_QUERY, adCopyOf, adWording, bidStrategyChanges, callsQuery, campaignChangesQuery, conversionCountsQuery, flaggedWording, keywordUrlOverrides, looksLegal, quietConversions, shortCalls, spendQuery, stoppedConversions, WORDING_NOTE } from "./checks.js";
 import { CAVEATS, MIN_DAYS, add, changeLogQuery, changeLogWindow, overlapNote, overlaps, addDays, between, blocks, localDay, measurable, minus, reading, shown, targets, windows, zero, type Metrics, type Target, type Windows } from "./results.js";
 import { performanceTrend, type Applied } from "./trend.js";
 import { SAYS, checkHealth, rank, type Health } from "./health.js";
@@ -160,8 +160,8 @@ export function capChanges(changesJson: string): number {
   } catch { return 0; }
 }
 
-/** How many ads account_overview's attention block names, and how long a primary conversion can stay quiet before it says so. */
-const ATTENTION_ADS = 10, ATTENTION_CONVERSION_DAYS = 30;
+/** How many ads account_overview's attention block names. */
+const ATTENTION_ADS = 10;
 
 /**
  * `fn` over `items`, at most `limit` at a time, results in input order. If any fail, throws the error of the
@@ -1273,7 +1273,7 @@ export class UserSession {
   private async attention(a: Account) {
     const read = (query: string) => this.ads.search(a.customerId, query, a.loginCustomerId);
     const today = new Date(now() * 1000).toISOString().slice(0, 10);
-    const [adRows, recRows, actionRows, pageRows, liveAds, keywords, counts, calls, campaignChanges] = await Promise.all([
+    const [adRows, recRows, actionRows, pageRows, liveAds, keywords, counts, calls, campaignChanges, spend] = await Promise.all([
       read(`SELECT ad_group_ad.ad.id, ad_group_ad.policy_summary.approval_status, ad_group_ad.policy_summary.policy_topic_entries, ad_group.name, campaign.name
         FROM ad_group_ad WHERE ad_group_ad.status = 'ENABLED' AND ad_group_ad.policy_summary.approval_status IN ('DISAPPROVED', 'APPROVED_LIMITED')
         AND campaign.status != 'REMOVED'`).catch(() => []),
@@ -1286,6 +1286,7 @@ export class UserSession {
       read(conversionCountsQuery(addDays(today, -90), today)).catch(() => []),
       read(callsQuery(addDays(today, -30))).catch(() => []),
       read(campaignChangesQuery(addDays(today, -29), addDays(today, 1))).catch(() => []),
+      read(spendQuery(addDays(today, -30), today)).catch(() => null),
     ]);
     const ads = adRows.filter((r) => r.adGroupAd?.policySummary), recs = recRows.filter((r) => r.recommendation?.type);
     const actions = actionRows.filter((r) => r.conversionAction?.name);
@@ -1296,23 +1297,13 @@ export class UserSession {
     const recommendations: Record<string, number> = {};
     for (const r of recs) recommendations[r.recommendation.type] = (recommendations[r.recommendation.type] ?? 0) + 1;
     const stopped = stoppedConversions(actions, counts, today);
-    // Google leaves the date out for an action that has never had a conversion. One that stopped is named there, not twice.
-    const cutoff = new Date(now() * 1000 - ATTENTION_CONVERSION_DAYS * 86400_000).toISOString().slice(0, 10);
-    const quiet = actions.filter((r) => r.conversionAction.primaryForGoal && !(r.metrics?.conversionLastConversionDate >= cutoff)
-        && !stopped.names.has(r.conversionAction.name))
-      .map((r) => ({ name: r.conversionAction.name, last_conversion: r.metrics?.conversionLastConversionDate ?? "never" }));
     const attention = {
       ...(policy.length ? { ads_with_policy_problems: policy, ...(ads.length > policy.length ? { more_ads_with_policy_problems: ads.length - policy.length } : {}) } : {}),
       ...(recs.length ? { google_recommendations: recommendations } : {}),
       // Google's link carries placeholders for its own tracking; the page opens without them.
       ...(recs.length && pageRows[0]?.metrics?.optimizationScoreUrl ? { recommendations_page: String(pageRows[0].metrics.optimizationScoreUrl).replace(/&?[a-z]*=?%[A-Z_]+%/g, "") } : {}),
       ...stopped.out,
-      // A note naming the next step, as conversions_stopped has (2026-12-17): without one, 42% of flagged accounts reached
-      // conversion_tracking within the hour and most went back to reports (scripts/pain-points/README.md).
-      ...(quiet.length ? { primary_conversions_quiet_for_30_days: { actions: quiet,
-        note: `Bidding optimizes for these, and none recorded a conversion in ${ATTENTION_CONVERSION_DAYS} days. Before changing bids or budgets, `
-          + `call conversion_tracking with days ${ATTENTION_CONVERSION_DAYS}: its fix gives the steps for each action, naming the change to propose `
-          + `(repair the tag, form or import, or stop bidding on an action the business no longer uses).` } } : {}),
+      ...quietConversions(actions, stopped.names, spend, today),
       ...shortCalls(actions, calls),
       ...keywordUrlOverrides(keywords, liveAds),
       ...bidStrategyChanges(campaignChanges),
